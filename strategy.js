@@ -1,0 +1,463 @@
+/* AMLR_25-C 策略核心（纯函数，无 DOM / 网络依赖，浏览器与 Node 通用）
+ * 固定规则全部集中在 RULES，修改前请回看需求书第三、十二章。 */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.AMLR = factory();
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  const RULES = Object.freeze({
+    W63: 63, W126: 126, MIN_BARS: 127,
+    NORMAL_ENTRY_63_MAX: 0.05,      // 正常市场：63日收益率 ≤ 5% → TQQQ
+    EXIT_126_MIN: 0.25,             // 持有TQQQ：126日收益率 ≥ 25% → QQQ
+    SHOCK_ENTRY_126_MAX: -0.10,     // 外部冲击：126日收益率 ≤ -10% → TQQQ
+    PROTECT_MONTHS: 9,              // 深层宏观保护固定9个月
+    EVENT_WINDOW_MONTHS: 3,         // 外部事件初始归属窗口
+    CPI_YOY: 4, CPI_ACCEL: 1,       // 单位：百分点
+    DGS2_3M: 1, FED_6M: 0.75,
+    HOME_YOY: 10, HOME_ACCEL: 2,
+    STL_RISK: 0.5, STL_SEVERE: 1.0
+  });
+
+  /* ---------- 浮点容差比较（避免 105/100-1 = 0.05000000000000004 这类误判） ---------- */
+  const EPS = 1e-9;
+  const le = (a, b) => a <= b + EPS;
+  const ge = (a, b) => a >= b - EPS;
+
+  /* ---------- 日期工具（全部基于 YYYY-MM-DD 字符串，UTC 运算，无时区漂移） ---------- */
+  const pd = s => { const [y, m, d] = s.split('-').map(Number); return Date.UTC(y, m - 1, d); };
+  const fd = t => new Date(t).toISOString().slice(0, 10);
+  const isDate = s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(pd(s)) && fd(pd(s)) === s;
+  const addDays = (s, n) => fd(pd(s) + n * 864e5);
+  function addMonths(s, n) {
+    const [y, m, d] = s.split('-').map(Number);
+    const t = y * 12 + (m - 1) + n;
+    const ny = Math.floor(t / 12), nm = ((t % 12) + 12) % 12;
+    const last = new Date(Date.UTC(ny, nm + 1, 0)).getUTCDate();
+    return fd(Date.UTC(ny, nm, Math.min(d, last)));
+  }
+  const daysBetween = (a, b) => Math.round((pd(b) - pd(a)) / 864e5);
+  const isWeekday = s => { const w = new Date(pd(s)).getUTCDay(); return w > 0 && w < 6; };
+  function nextWeekday(s) { let d = addDays(s, 1); while (!isWeekday(d)) d = addDays(d, 1); return d; }
+  function prevWeekday(s) { let d = addDays(s, -1); while (!isWeekday(d)) d = addDays(d, -1); return d; }
+  function weekdaysBetween(a, b) { // (a, b] 内的工作日数
+    let n = 0, d = a;
+    while (d < b) { d = addDays(d, 1); if (isWeekday(d)) n++; }
+    return n;
+  }
+
+  /* ---------- 美股节假日历（NYSE/Nasdaq 全天休市，2025–2028，来源 NYSE 官方日历） ----------
+   * 覆盖范围外年份仅按周末判断；临近 2028 年底需更新此表。提前收盘日仍是交易日。 */
+  const US_HOLIDAYS = new Set([
+    '2025-01-01','2025-01-20','2025-02-17','2025-04-18','2025-05-26','2025-06-19','2025-07-04','2025-09-01','2025-11-27','2025-12-25',
+    '2026-01-01','2026-01-19','2026-02-16','2026-04-03','2026-05-25','2026-06-19','2026-07-03','2026-09-07','2026-11-26','2026-12-25',
+    '2027-01-01','2027-01-18','2027-02-15','2027-03-26','2027-05-31','2027-06-18','2027-07-05','2027-09-06','2027-11-25','2027-12-24',
+    '2028-01-17','2028-02-21','2028-04-14','2028-05-29','2028-06-19','2028-07-04','2028-09-04','2028-11-23','2028-12-25'
+  ]);
+  const US_EARLY_CLOSES = new Set(['2025-07-03','2025-11-28','2025-12-24','2026-11-27','2026-12-24','2027-11-26','2028-07-03','2028-11-24']);
+  const isHoliday = s => US_HOLIDAYS.has(s);
+  const isTradingDay = s => isWeekday(s) && !isHoliday(s);
+  function nextTradingDay(s) { let d = addDays(s, 1); while (!isTradingDay(d)) d = addDays(d, 1); return d; }
+  function prevTradingDay(s) { let d = addDays(s, -1); while (!isTradingDay(d)) d = addDays(d, -1); return d; }
+  function tradingDaysBetween(a, b) { // (a, b] 内的交易日数
+    let n = 0, d = a;
+    while (d < b) { d = addDays(d, 1); if (isTradingDay(d)) n++; }
+    return n;
+  }
+
+  /* ---------- 美东时钟：用于判断“当日K线是否已收盘” ---------- */
+  const CLOSE_MIN = 16 * 60 + 15; // 16:15 ET 之后才认为当日收盘数据完整
+  function etClock(now) {
+    const f = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+    });
+    const p = Object.fromEntries(f.formatToParts(now).map(x => [x.type, x.value]));
+    return { date: `${p.year}-${p.month}-${p.day}`, minutes: Number(p.hour) * 60 + Number(p.minute) };
+  }
+  const closeThreshold = date => US_EARLY_CLOSES.has(date) ? 13 * 60 + 15 : CLOSE_MIN; // 提前收盘日13:00 ET收盘
+  function expectedSession(now) { // 此刻理论上应已收盘的最近交易日（含节假日历）
+    const c = etClock(now);
+    return (isTradingDay(c.date) && c.minutes >= closeThreshold(c.date)) ? c.date : prevTradingDay(c.date);
+  }
+  function dropIncompleteBar(prices, now) { // 盘中/未收盘的当日K线不得参与计算
+    const c = etClock(now);
+    const out = prices.slice();
+    let dropped = null;
+    const last = out[out.length - 1];
+    if (last && last.date === c.date && (!isTradingDay(c.date) || c.minutes < closeThreshold(c.date))) dropped = out.pop();
+    return { prices: out, dropped };
+  }
+
+  /* ---------- 行情校验（需求书 4.3） ---------- */
+  function validatePrices(raw, now) {
+    const errors = [], warnings = [];
+    if (!Array.isArray(raw) || !raw.length) return { ok: false, errors: ['无价格数据'], warnings, prices: [] };
+
+    const rows = raw.slice().sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    const badDate = rows.filter(r => !isDate(r.date)).length;
+    if (badDate) errors.push(`存在 ${badDate} 条日期格式非法`);
+
+    const dup = rows.length - new Set(rows.map(r => r.date)).size;
+    if (dup) errors.push(`存在 ${dup} 个重复日期`);
+
+    const good = rows.filter(r => isDate(r.date) && Number.isFinite(r.close) && r.close > 0);
+    const invalid = rows.length - good.length - badDate;
+    if (invalid > 0) {
+      const recentInvalid = rows.slice(-130).filter(r => !(Number.isFinite(r.close) && r.close > 0)).length;
+      if (recentInvalid) errors.push(`最近130条中有 ${recentInvalid} 条收盘价缺失或非正数`);
+      else warnings.push(`早期历史有 ${invalid} 条无效收盘价已忽略`);
+    }
+
+    const { prices, dropped } = dropIncompleteBar(good, now);
+    if (dropped) warnings.push(`已剔除未收盘的当日K线(${dropped.date})`);
+
+    if (prices.length < RULES.MIN_BARS) errors.push(`仅 ${prices.length} 个交易日，少于 ${RULES.MIN_BARS}`);
+
+    // 缺口与异常跳变：最近300条严格（拒绝），更早的仅警告
+    const strictFrom = Math.max(1, prices.length - 300);
+    for (let i = 1; i < prices.length; i++) {
+      const gap = daysBetween(prices[i - 1].date, prices[i].date);
+      const ret = prices[i].close / prices[i - 1].close - 1;
+      const strict = i >= strictFrom;
+      if (gap > 7) (strict ? errors : warnings).push(`${prices[i - 1].date}→${prices[i].date} 缺口 ${gap} 天`);
+      if (Math.abs(ret) > 0.20) (strict ? errors : warnings).push(`${prices[i].date} 单日变动 ${(ret * 100).toFixed(1)}%，疑似拆股/复权异常`);
+    }
+
+    let lag = null, expected = expectedSession(now);
+    if (prices.length) {
+      const latest = prices[prices.length - 1].date;
+      lag = tradingDaysBetween(latest, expected);
+      if (lag >= 3) errors.push(`最新K线 ${latest} 落后预期交易日 ${expected} 达 ${lag} 个交易日，视为过旧`);
+      else if (lag === 2) warnings.push(`最新K线 ${latest} 落后 2 个交易日，可能为数据源滞后`);
+      else if (lag === 1) warnings.push(`最新K线 ${latest} 落后 1 个交易日（数据源尚未更新）`);
+    }
+    return { ok: errors.length === 0, errors: errors.slice(0, 8), warnings: warnings.slice(0, 8), prices, lag, expected };
+  }
+
+  /* ---------- 收益率（64 / 127 个价格点） ---------- */
+  function returns(prices) {
+    const n = prices ? prices.length : 0;
+    if (n < RULES.MIN_BARS) return null;
+    const latest = prices[n - 1], b63 = prices[n - 1 - RULES.W63], b126 = prices[n - 1 - RULES.W126];
+    return {
+      latest, base63: b63, base126: b126,
+      r63: latest.close / b63.close - 1,
+      r126: latest.close / b126.close - 1
+    };
+  }
+
+  /* ---------- BIAS 乖离率（日线辅助指标；不参与 RULES 信号逻辑，不作入场过滤） ----------
+   * BIAS(N) = (最新收盘 - N日均线) / N日均线。N=30/60/126 交易日（半年≈126）。
+   * 分层提示参考 2026-12-28 周线 BIAS 研究（周线 BIAS12≤-8% 开始加仓、≤-10% 进攻区）；
+   * 日线 BIAS60 接近周线 12 周口径，但口径不同，提示仅供参考，不构成信号。 */
+  function bias(prices, n) {
+    if (!Array.isArray(prices) || !Number.isInteger(n) || n <= 0 || prices.length < n) return null;
+    const win = prices.slice(-n);
+    let sum = 0;
+    for (const p of win) {
+      if (!p || !Number.isFinite(p.close) || p.close <= 0) return null;
+      sum += p.close;
+    }
+    const ma = sum / n, latest = win[win.length - 1];
+    return { n, date: latest.date, close: latest.close, ma, value: latest.close / ma - 1 };
+  }
+  function biasAll(prices) {
+    return { b30: bias(prices, 30), b60: bias(prices, 60), b126: bias(prices, 126) };
+  }
+  // 以 BIAS60 为准的区间提示（参考周线研究分层；日线口径，仅供参考）
+  function biasHint(b60Value) {
+    if (typeof b60Value !== 'number' || !Number.isFinite(b60Value)) return { zone: 'unavailable', text: 'BIAS 不可用（数据不足或未通过校验）' };
+    if (b60Value <= -0.10) return { zone: 'attack', text: 'BIAS60 已到 -10% 以下：参考周线研究为进攻区，可考虑提高 TQQQ 仓位（辅助确认，不构成信号）' };
+    if (b60Value <= -0.08) return { zone: 'add', text: 'BIAS60 在 -8%~-10%：参考周线研究为开始加仓区，可关注加仓机会（辅助确认，不构成信号）' };
+    if (b60Value <= -0.05) return { zone: 'watch', text: 'BIAS60 在 -5%~-8%：负偏离加深中，未到研究中的加仓区' };
+    if (b60Value < 0) return { zone: 'mild', text: 'BIAS60 轻微负偏离，未到研究中的加仓区' };
+    return { zone: 'none', text: 'BIAS60 非负偏离，不在进攻区' };
+  }
+
+  /* ---------- 外部数据解析（纯函数；口径见 docs/接口测试报告.md 2026-12-27 实测） ---------- */
+  const parsers = {
+    // FRED / ALFRED CSV：表头 observation_date,<ID> 或 <ID>_YYYYMMDD（vintage）
+    fredCsv(text) {
+      return text.trim().split(/\r?\n/).slice(1).map(l => {
+        const a = l.split(','); const v = (a[1] || '').trim();
+        if (!v || v === '.') return null;
+        const n = Number(v); return Number.isFinite(n) ? { date: a[0].trim(), value: n } : null;
+      }).filter(Boolean);
+    },
+    // 新浪美股日K JSON 数组 [{d,o,h,l,c,v,a}]，c 为未复权收盘价
+    sinaDailyK(text) {
+      const arr = JSON.parse(text);
+      if (!Array.isArray(arr) || !arr.length) throw new Error('新浪响应不是非空数组');
+      return arr.map(x => ({ date: x.d, close: Number(x.c) }));
+    },
+    // BLS publicAPI v2 JSON：data 为降序，period M01–M12（M13 为年均值，剔除）
+    bls(text) {
+      const j = JSON.parse(text);
+      const data = j && j.Results && j.Results.series && j.Results.series[0] && j.Results.series[0].data;
+      if (!Array.isArray(data) || !data.length) throw new Error('BLS 响应无 data');
+      return data.filter(x => /^M(0[1-9]|1[0-2])$/.test(x.period))
+        .map(x => ({ date: `${x.year}-${x.period.slice(1)}-01`, value: Number(x.value) }))
+        .filter(x => Number.isFinite(x.value))
+        .sort((a, b) => (a.date < b.date ? -1 : 1));
+    },
+    // 财政部 Daily Par Yield Curve XML（yield.xml，仅当月）：取 BC_2YEAR
+    treasuryYield2Y(text) {
+      const rows = [];
+      for (const m of text.matchAll(/<G_NEW_DATE>([\s\S]*?)<\/G_NEW_DATE>/g)) {
+        const d = (m[1].match(/<NEW_DATE>(\d{2})-(\d{2})-(\d{4})<\/NEW_DATE>/) || []);
+        const v = (m[1].match(/<BC_2YEAR>([\d.]+)<\/BC_2YEAR>/) || [])[1];
+        if (d.length === 4 && v) rows.push({ date: `${d[3]}-${d[1]}-${d[2]}`, value: Number(v) });
+      }
+      if (!rows.length) throw new Error('财政部 XML 中无 BC_2YEAR');
+      return rows.sort((a, b) => (a.date < b.date ? -1 : 1));
+    },
+    // 纽约联储 EFFR 日频 → 月均值（与 FEDFUNDS 同为日度有效利率的月平均；剔除未结束的当月）
+    nyFedEffrMonthly(text, today) {
+      const j = JSON.parse(text);
+      const arr = j && j.refRates;
+      if (!Array.isArray(arr) || !arr.length) throw new Error('NY Fed 响应无 refRates');
+      const byMonth = new Map();
+      for (const x of arr) {
+        if (!isDate(x.effectiveDate) || !Number.isFinite(x.percentRate)) continue;
+        const key = x.effectiveDate.slice(0, 7);
+        if (today && key >= today.slice(0, 7)) continue; // 当月未结束，不冒充完整月均值
+        const a = byMonth.get(key) || { sum: 0, n: 0 };
+        a.sum += x.percentRate; a.n++; byMonth.set(key, a);
+      }
+      return [...byMonth.entries()].sort().map(([k, a]) => ({ date: k + '-01', value: a.sum / a.n }));
+    },
+    // 按日期合并两段序列（后者覆盖同日），用于财政部当月数据与本地缓存拼接
+    mergeRows(base, extra) {
+      const map = new Map((base || []).map(r => [r.date, r]));
+      for (const r of extra || []) map.set(r.date, r);
+      return [...map.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
+    }
+  };
+
+  /* ---------- 宏观指标（需求书 3.3） ---------- */
+  const and3 = (a, b) => (a === false || b === false) ? false : (a === null || b === null) ? null : true;
+  const or3 = (a, b) => (a === true || b === true) ? true : (a === null || b === null) ? null : false;
+  const num = x => (typeof x === 'number' && Number.isFinite(x));
+
+  const exactAt = (rows, date) => rows.find(r => r.date === date) || null;
+  function lastAtOrBefore(rows, date, maxGapDays) {
+    let hit = null;
+    for (let i = rows.length - 1; i >= 0; i--) if (rows[i].date <= date) { hit = rows[i]; break; }
+    if (!hit) return null;
+    if (maxGapDays != null && daysBetween(hit.date, date) > maxGapDays) return null;
+    return hit;
+  }
+  function yoyAt(rows, date) { // 同比(%)，要求当月与去年同月都存在
+    const cur = exactAt(rows, date), old = exactAt(rows, addMonths(date, -12));
+    if (!cur || !old || !(old.value > 0)) return null;
+    return (cur.value / old.value - 1) * 100;
+  }
+  function yoyAndAccel(rows) {
+    if (!rows || !rows.length) return { date: null, yoy: null, accel: null };
+    const cur = rows[rows.length - 1];
+    const yoy = yoyAt(rows, cur.date);
+    const prev = yoyAt(rows, addMonths(cur.date, -6));
+    return { date: cur.date, yoy, accel: (yoy != null && prev != null) ? yoy - prev : null };
+  }
+
+  function calcMacro(data) {
+    const get = id => (data && Array.isArray(data[id]) && data[id].length) ? data[id] : null;
+
+    const cpi = yoyAndAccel(get('CPIAUCSL'));
+    const home = yoyAndAccel(get('CSUSHPINSA'));
+
+    let dgs = { date: null, change: null };
+    const dg = get('DGS2');
+    if (dg) {
+      const cur = dg[dg.length - 1];
+      const ref = lastAtOrBefore(dg, addMonths(cur.date, -3), 10);
+      dgs = { date: cur.date, change: ref ? cur.value - ref.value : null };
+    }
+    let fed = { date: null, change: null };
+    const fr = get('FEDFUNDS');
+    if (fr) {
+      const cur = fr[fr.length - 1];
+      const ref = lastAtOrBefore(fr, addMonths(cur.date, -6), 35);
+      fed = { date: cur.date, change: ref ? cur.value - ref.value : null };
+    }
+    const st = get('STLFSI4');
+    const stl = st ? { date: st[st.length - 1].date, value: st[st.length - 1].value } : { date: null, value: null };
+
+    const cpiFlag = and3(cpi.yoy == null ? null : ge(cpi.yoy, RULES.CPI_YOY),
+                         cpi.accel == null ? null : ge(cpi.accel, RULES.CPI_ACCEL));
+    const rateFlag = or3(dgs.change == null ? null : ge(dgs.change, RULES.DGS2_3M),
+                         fed.change == null ? null : ge(fed.change, RULES.FED_6M));
+    const homeFlag = and3(home.yoy == null ? null : ge(home.yoy, RULES.HOME_YOY),
+                          home.accel == null ? null : ge(home.accel, RULES.HOME_ACCEL));
+    const finFlag = stl.value == null ? null : ge(stl.value, RULES.STL_RISK);
+    const severe = stl.value == null ? null : ge(stl.value, RULES.STL_SEVERE);
+
+    const flags = { cpi: cpiFlag, rate: rateFlag, home: homeFlag, fin: finFlag };
+    const vals = Object.values(flags);
+    const riskCount = vals.filter(v => v === true).length;       // 已确认的风险数（缺失项不计入，也不当作0）
+    const unknownCount = vals.filter(v => v === null).length;
+    const candidate = riskCount >= 2 || severe === true;
+    // 缺失数据可能使候选成立 → 不能当作“低风险”
+    const undetermined = !candidate && (riskCount + unknownCount >= 2 || severe === null);
+
+    return { cpi, home, dgs, fed, stl, flags, riskCount, unknownCount, severe, candidate, undetermined };
+  }
+
+  /* ---------- 宏观保护（固定9个月，重复触发不重置） ---------- */
+  function activeProtection(protections, today) {
+    return (protections || []).find(p => p.status === 'active' && today >= p.start && today < p.end) || null;
+  }
+  function startProtection(protections, { today, start, reason, now }) {
+    if (!reason || !String(reason).trim()) return { ok: false, error: '必须填写独立系统性风险的证据与理由' };
+    const s = start || today;
+    if (!isDate(s)) return { ok: false, error: '开始日期不合法' };
+    if (activeProtection(protections, today) || (protections || []).some(p => p.status === 'active' && today < p.end))
+      return { ok: false, error: '保护期已在进行：固定9个月，重复触发不重新计时、不延长', repeat: true };
+    const p = {
+      id: 'P' + (now || new Date()).getTime(),
+      start: s, end: addMonths(s, RULES.PROTECT_MONTHS),
+      reason: String(reason).trim(), confirmedAt: (now || new Date()).toISOString(), status: 'active'
+    };
+    return { ok: true, protection: p, protections: [...(protections || []), p] };
+  }
+  function cancelProtection(protections, { today, reason, now }) {
+    if (!reason || !String(reason).trim()) return { ok: false, error: '必须填写取消理由' };
+    const cur = activeProtection(protections, today);
+    if (!cur) return { ok: false, error: '当前没有进行中的保护' };
+    const upd = Object.assign({}, cur, {
+      status: 'cancelled', cancelledAt: (now || new Date()).toISOString(), cancelDate: today,
+      cancelReason: String(reason).trim()   // 原 start / end 原样保留
+    });
+    return { ok: true, before: cur, after: upd, protections: protections.map(p => p.id === cur.id ? upd : p) };
+  }
+
+  /* ---------- 外部冲击事件（3个月归属窗口） ---------- */
+  const activeEvent = events => (events || []).find(e => !e.endDate) || null;
+  const eventWindowEnd = e => addMonths(e.startDate, RULES.EVENT_WINDOW_MONTHS);
+  function attributionFor(events, date) { // 哪些事件的3个月窗口覆盖了该日期
+    return (events || []).filter(e => date >= e.startDate && date <= eventWindowEnd(e));
+  }
+  function startEvent(events, { name, startDate, note, relatedMacro, now }) {
+    if (!name || !String(name).trim()) return { ok: false, error: '请输入事件名称' };
+    if (!isDate(startDate)) return { ok: false, error: '开始日期不合法' };
+    if (activeEvent(events)) return { ok: false, error: '已有进行中的外部冲击事件，请先结束' };
+    const e = {
+      id: 'E' + (now || new Date()).getTime(), name: String(name).trim(), startDate,
+      confirmedAt: (now || new Date()).toISOString(), note: note || '', relatedMacro: relatedMacro || '',
+      endDate: null, endReason: '', adjustments: []
+    };
+    return { ok: true, event: e, events: [...(events || []), e] };
+  }
+  function endEvent(events, { id, endDate, reason, now }) {
+    if (!reason || !String(reason).trim()) return { ok: false, error: '必须填写结束理由' };
+    const e = (events || []).find(x => x.id === id);
+    if (!e || e.endDate) return { ok: false, error: '事件不存在或已结束' };
+    if (!isDate(endDate) || endDate < e.startDate) return { ok: false, error: '结束日期不合法' };
+    const upd = Object.assign({}, e, { endDate, endReason: String(reason).trim(),
+      adjustments: [...e.adjustments, { at: (now || new Date()).toISOString(), reason: String(reason).trim(),
+        before: { endDate: null }, after: { endDate } }] });
+    return { ok: true, event: upd, events: events.map(x => x.id === id ? upd : x) };
+  }
+  function editEvent(events, { id, changes, reason, now }) {
+    if (!reason || !String(reason).trim()) return { ok: false, error: '必须填写修改理由' };
+    const e = (events || []).find(x => x.id === id);
+    if (!e) return { ok: false, error: '事件不存在' };
+    const before = {}, after = {};
+    for (const k of ['name', 'startDate', 'note', 'relatedMacro']) {
+      if (changes[k] !== undefined && changes[k] !== e[k]) { before[k] = e[k]; after[k] = changes[k]; }
+    }
+    if (!Object.keys(after).length) return { ok: false, error: '没有任何变化' };
+    if (after.startDate && !isDate(after.startDate)) return { ok: false, error: '开始日期不合法' };
+    if (after.name !== undefined && !String(after.name).trim()) return { ok: false, error: '事件名称不能为空' };
+    const upd = Object.assign({}, e, after, { adjustments: [...e.adjustments,
+      { at: (now || new Date()).toISOString(), reason: String(reason).trim(), before, after }] });
+    return { ok: true, event: upd, before, after, events: events.map(x => x.id === id ? upd : x) };
+  }
+
+  /* ---------- 价格信号（收盘确认，下一交易日执行） ---------- */
+  const fp = x => (x * 100).toFixed(2) + '%';
+  function baseSignal(r, holding, mode) {
+    if (holding === 'TQQQ') {
+      if (ge(r.r126, RULES.EXIT_126_MIN)) return { action: 'TO_QQQ', reason: `持有TQQQ，126日收益率 ${fp(r.r126)} ≥ 25%，触发退出` };
+      return { action: 'HOLD', reason: `持有TQQQ，126日收益率 ${fp(r.r126)} 未达 25%，保持` };
+    }
+    if (mode === 'shock') {
+      if (le(r.r126, RULES.SHOCK_ENTRY_126_MAX)) return { action: 'TO_TQQQ', reason: `外部冲击期间，126日收益率 ${fp(r.r126)} ≤ -10%，触发入场` };
+      return { action: 'HOLD', reason: `外部冲击期间，126日收益率 ${fp(r.r126)} 高于 -10%，保持QQQ` };
+    }
+    if (le(r.r63, RULES.NORMAL_ENTRY_63_MAX)) return { action: 'TO_TQQQ', reason: `正常市场，63日收益率 ${fp(r.r63)} ≤ 5%，触发入场` };
+    return { action: 'HOLD', reason: `正常市场，63日收益率 ${fp(r.r63)} 高于 5%，保持QQQ` };
+  }
+
+  /* ---------- 综合判断 ----------
+   * input: { prices(已通过校验的序列|null), priceProblem, macro(calcMacro结果|null), macroAgeDays,
+   *          holding, protections, events, today }                                            */
+  function evaluate(i) {
+    const prot = activeProtection(i.protections, i.today);
+    const ev = activeEvent(i.events);
+    const mode = ev ? 'shock' : 'normal';
+    const r = i.prices ? returns(i.prices) : null;
+    const out = { mode, event: ev, protection: prot, returns: r, warnings: [], base: null, execDate: null,
+      signalDate: r ? r.latest.date : null };
+    if (r) out.execDate = nextTradingDay(r.latest.date);
+
+    if (prot) {
+      out.status = 'PROTECTED';
+      if (i.holding === 'TQQQ') {
+        out.action = 'TO_QQQ'; out.headline = '宏观保护中：建议切回QQQ';
+        out.reason = `保护期 ${prot.start} ~ ${prot.end}，期间禁止持有TQQQ`;
+      } else {
+        out.action = 'HOLD'; out.headline = '宏观保护中：保持QQQ';
+        out.reason = `保护期 ${prot.start} ~ ${prot.end}，期间禁止持有TQQQ`;
+      }
+      return out;
+    }
+
+    if (!r) {
+      out.status = 'NO_DATA'; out.action = 'NONE'; out.headline = '数据不足，无法判断';
+      out.reason = i.priceProblem || '没有可用的行情数据';
+      return out;
+    }
+    out.base = baseSignal(r, i.holding, mode);
+
+    if (!i.macro) {
+      out.status = 'BLOCKED'; out.action = 'NONE'; out.headline = '宏观数据缺失，暂不出信号';
+      out.reason = '无法排除宏观保护候选，不生成调仓信号';
+      return out;
+    }
+    if (i.macroAgeDays != null && i.macroAgeDays > 7) {
+      out.status = 'BLOCKED'; out.action = 'NONE'; out.headline = '宏观数据已过期，暂不出信号';
+      out.reason = `宏观数据已 ${i.macroAgeDays} 天未成功更新（上限 7 天）`;
+      return out;
+    }
+    if (i.macroAgeDays != null && i.macroAgeDays > 2) out.warnings.push(`宏观数据已 ${i.macroAgeDays} 天未更新`);
+
+    if (i.macro.candidate) {
+      out.status = 'CANDIDATE'; out.action = 'NONE'; out.headline = '宏观风险保护候选';
+      out.reason = '需人工判断是否属于独立系统性风险；确认后才启动9个月保护';
+      const inWin = attributionFor(i.events, i.today);
+      if (inWin.length) out.warnings.push(`处于外部事件「${inWin.map(e => e.name).join('、')}」3个月归属窗口内，默认应归属原事件，除非有充分独立证据`);
+      return out;
+    }
+    if (i.macro.undetermined) {
+      out.status = 'BLOCKED'; out.action = 'NONE'; out.headline = '宏观数据不完整，暂不出信号';
+      out.reason = `有 ${i.macro.unknownCount} 项风险指标缺失，缺失不等于低风险，无法排除保护候选`;
+      return out;
+    }
+
+    out.status = 'SIGNAL'; out.action = out.base.action; out.reason = out.base.reason;
+    out.headline = out.action === 'TO_TQQQ' ? '建议切换TQQQ' : out.action === 'TO_QQQ' ? '建议切回QQQ' : '保持' + i.holding;
+    if (mode === 'shock') out.warnings.push(`外部冲击期间：${ev.name}`);
+    return out;
+  }
+
+  return {
+    RULES, le, ge, isDate, addDays, addMonths, daysBetween, isWeekday, nextWeekday, prevWeekday, weekdaysBetween,
+    US_HOLIDAYS, US_EARLY_CLOSES, isHoliday, isTradingDay, nextTradingDay, prevTradingDay, tradingDaysBetween, parsers,
+    etClock, expectedSession, dropIncompleteBar, validatePrices, returns, bias, biasAll, biasHint, calcMacro, lastAtOrBefore,
+    activeProtection, startProtection, cancelProtection,
+    activeEvent, eventWindowEnd, attributionFor, startEvent, endEvent, editEvent,
+    baseSignal, evaluate
+  };
+});

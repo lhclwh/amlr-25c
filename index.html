@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101827">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<title>AMLR_25-C 策略面板</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0b1220;color:#e8eef7;font:15px/1.45 -apple-system,"Segoe UI",Roboto,"Noto Sans SC",sans-serif;padding-bottom:env(safe-area-inset-bottom)}
+main{max-width:760px;margin:auto;padding:14px}
+h1{font-size:21px;margin:4px 0 2px}h2{font-size:16px;margin:0 0 10px}
+.card{background:#142136;border:1px solid #2b3d55;border-radius:13px;padding:14px;margin:12px 0}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:9px}
+.metric{background:#1b2b42;padding:10px;border-radius:9px;font-size:12px;color:#9fb0c5}
+.metric b{display:block;font-size:18px;margin-top:3px;color:#e8eef7;word-break:break-all}
+.muted{color:#9fb0c5;font-size:12px}
+.sig{font-size:22px;font-weight:700;margin:4px 0}
+.sig.go{color:#6ee7a0}.sig.warn{color:#fbbf24}.sig.bad{color:#f87171}.sig.hold{color:#e8eef7}
+.banner{border-radius:9px;padding:9px 11px;margin:8px 0;font-size:13px}
+.banner.warn{background:#3a2f12;border:1px solid #7a5f1c;color:#fde68a}
+.banner.bad{background:#3b1a1f;border:1px solid #7f2f3a;color:#fecaca}
+.banner.info{background:#16293f;border:1px solid #2f4d70;color:#bcd4ef}
+button{font:inherit;padding:10px 12px;border-radius:8px;border:1px solid #40536d;background:#20334c;color:#fff;margin:3px 3px 3px 0;cursor:pointer}
+button:disabled{opacity:.5}
+button.primary{background:#285987}button.danger{background:#713c43}button.small{padding:5px 9px;font-size:12px}
+input,textarea,select{font:inherit;width:100%;padding:9px;border-radius:8px;border:1px solid #40536d;background:#0f1a2b;color:#fff;margin:4px 0 8px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+td,th{padding:7px 3px;border-bottom:1px solid #2b3d55;text-align:left;vertical-align:top}
+td.r,th.r{text-align:right}
+.ok{color:#6ee7a0}.no{color:#f87171}.na{color:#9fb0c5}.hit{color:#fbbf24}
+.list{max-height:260px;overflow:auto;font-size:12px}
+.list>div{padding:7px 0;border-bottom:1px solid #2b3d55}
+.pill{display:inline-block;padding:1px 7px;border-radius:99px;font-size:11px;background:#2b3d55;margin-left:4px}
+dialog{background:#142136;color:#e8eef7;border:1px solid #40536d;border-radius:14px;width:min(92vw,460px);padding:16px}
+dialog::backdrop{background:rgba(0,0,0,.6)}
+label{font-size:13px;color:#bcd4ef}
+details summary{cursor:pointer;color:#9fb0c5;font-size:13px;margin:6px 0}
+</style>
+</head>
+<body>
+<main>
+<div class="muted">AMLR_25-C · 本地策略监控（不连接券商，不自动交易）</div>
+<h1>策略面板</h1>
+<div id="storageWarn"></div>
+
+<section class="card" id="cardSignal">
+  <div class="muted">当前策略判断</div>
+  <div id="signal" class="sig">加载中…</div>
+  <div id="reason" class="muted"></div>
+  <div id="exec" class="muted"></div>
+  <div id="warnings"></div>
+  <div id="altSignal"></div>
+  <p id="updateTime" class="muted"></p>
+  <button class="primary" id="btnRefresh">重新更新数据</button>
+  <button id="btnInstall" hidden>安装到桌面</button>
+</section>
+
+<section class="card">
+  <h2>QQQ 行情</h2>
+  <div class="grid">
+    <div class="metric">最新收盘价<b id="price">—</b></div>
+    <div class="metric">行情日期<b id="priceDate">—</b></div>
+    <div class="metric">63日收益率<b id="r63">—</b></div>
+    <div class="metric">126日收益率<b id="r126">—</b></div>
+  </div>
+  <p id="priceSource" class="muted"></p>
+  <div id="priceWarn"></div>
+</section>
+
+<section class="card">
+  <h2>BIAS 乖离率（日线 · 辅助指标）</h2>
+  <div class="grid" style="grid-template-columns:repeat(3,1fr)">
+    <div class="metric">BIAS30（30交易日）<b id="bias30">—</b></div>
+    <div class="metric">BIAS60（60交易日）<b id="bias60">—</b></div>
+    <div class="metric">BIAS126（半年·126交易日）<b id="bias126">—</b></div>
+  </div>
+  <div id="biasHint"></div>
+  <p class="muted">BIAS =（收盘价 − N日均线）/ N日均线，用 QQQ 复权收盘序列按日线口径计算。分层提示参考周线 BIAS 研究（周线 BIAS12 ≤-8% 开始加仓、≤-10% 为进攻区；日线 BIAS60 接近周线 12 周口径），但日线与周线口径不同，<b>仅作辅助进攻确认参考，不构成信号，不改变策略规则、不作入场过滤</b>。数据不足或未通过校验时显示不可用。</p>
+</section>
+
+<section class="card">
+  <h2>宏观风险</h2>
+  <table id="macroTable"><tbody></tbody></table>
+  <p id="macroSource" class="muted"></p>
+</section>
+
+<section class="card">
+  <h2>仓位与宏观保护</h2>
+  <div class="grid">
+    <div class="metric">当前记录仓位<b id="holding">—</b></div>
+    <div class="metric">保护状态<b id="protection">—</b></div>
+    <div class="metric">保护开始<b id="protectStart">—</b></div>
+    <div class="metric">保护结束 / 剩余<b id="protectEnd">—</b></div>
+  </div>
+  <p class="muted">仓位是你手动记录的实际持仓；下单后请在此更新。</p>
+  <button id="btnQQQ">记录持仓QQQ</button>
+  <button id="btnTQQQ">记录持仓TQQQ</button>
+  <button class="primary" id="btnProtect">确认启动9个月保护</button>
+  <button class="danger" id="btnCancelProtect">人工取消保护</button>
+  <details><summary>保护与触发历史</summary><div id="protectHistory" class="list"></div></details>
+</section>
+
+<section class="card">
+  <h2>外部冲击事件</h2>
+  <div id="eventStatus" class="muted"></div>
+  <button class="primary" id="btnEventStart">确认事件开始</button>
+  <button id="btnEventEnd">结束事件</button>
+  <div id="eventHistory" class="list"></div>
+</section>
+
+<section class="card">
+  <h2>数据接口状态</h2>
+  <div id="status"></div>
+  <details><summary>最近请求记录</summary><div id="attempts" class="list"></div></details>
+  <details><summary>自建中转代理（推荐）</summary>
+    <p class="muted">公共 CORS 代理不稳定，且大陆网络常无法直连 Yahoo/FRED。可部署 worker/proxy.js（Cloudflare Worker，仅转发白名单域名），把地址填在这里。</p>
+    <input id="workerUrl" placeholder="https://xxx.workers.dev">
+    <button id="btnSaveWorker">保存代理地址</button>
+  </details>
+</section>
+
+<section class="card">
+  <h2>本地备份与恢复</h2>
+  <button id="btnExport">导出备份 JSON</button>
+  <button id="btnImport">导入备份 JSON</button>
+  <input type="file" id="backupFile" accept=".json,application/json" hidden>
+  <p class="muted">数据只保存在本机浏览器。更换手机/浏览器、清除站点数据前请先导出。</p>
+</section>
+
+<section class="card">
+  <h2>人工操作与系统日志</h2>
+  <div id="logs" class="list"></div>
+  <p class="muted">日志仅追加，不提供删除，以保证审计完整。</p>
+</section>
+</main>
+
+<dialog id="dlg"><form method="dialog" id="dlgForm">
+  <h2 id="dlgTitle"></h2><div id="dlgBody"></div><div id="dlgMsg" class="muted" style="color:#f87171"></div>
+  <div style="margin-top:8px"><button class="primary" value="ok" id="dlgOk">确认</button><button value="cancel" formnovalidate>取消</button></div>
+</form></dialog>
+
+<script src="strategy.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
