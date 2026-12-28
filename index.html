@@ -71,14 +71,22 @@ details summary{cursor:pointer;color:#9fb0c5;font-size:13px;margin:6px 0}
 </section>
 
 <section class="card">
-  <h2>BIAS 乖离率（日线 · 辅助指标）</h2>
+  <h2>BIAS 乖离率（日线 · 双向辅助指标）</h2>
   <div class="grid" style="grid-template-columns:repeat(3,1fr)">
-    <div class="metric">BIAS30（30交易日）<b id="bias30">—</b></div>
-    <div class="metric">BIAS60（60交易日）<b id="bias60">—</b></div>
-    <div class="metric">BIAS126（半年·126交易日）<b id="bias126">—</b></div>
+    <div class="metric">BIAS30（30交易日）<b id="bias30">—</b><span id="bias30Zone" class="muted"></span></div>
+    <div class="metric">BIAS60（60交易日）<b id="bias60">—</b><span id="bias60Zone" class="muted"></span></div>
+    <div class="metric">BIAS126（半年·126交易日）<b id="bias126">—</b><span id="bias126Zone" class="muted"></span></div>
   </div>
   <div id="biasHint"></div>
-  <p class="muted">BIAS =（收盘价 − N日均线）/ N日均线，用 QQQ 复权收盘序列按日线口径计算。分层提示参考周线 BIAS 研究（周线 BIAS12 ≤-8% 开始加仓、≤-10% 为进攻区；日线 BIAS60 接近周线 12 周口径），但日线与周线口径不同，<b>仅作辅助进攻确认参考，不构成信号，不改变策略规则、不作入场过滤</b>。数据不足或未通过校验时显示不可用。</p>
+  <div id="biasZones" class="list"></div>
+  <h3 style="margin:14px 0 8px">年线偏离风险（股市本身偏离）</h3>
+  <div class="grid" style="grid-template-columns:repeat(3,1fr)">
+    <div class="metric">BIAS1年（252日）<b id="biasY1">—</b></div>
+    <div class="metric">BIAS5年（1260日）<b id="biasY5">—</b></div>
+    <div class="metric">BIAS10年（2520日）<b id="biasY10">—</b></div>
+  </div>
+  <div id="biasYearline"></div>
+  <p class="muted">BIAS =（收盘价 − N日均线）/ N日均线，用 QQQ 复权收盘序列计算。双向分层来自 2026-12-28 日线 BIAS 双向统计（QQQ 1999至今/TQQQ 2010后，独立事件口径）：负偏离深时 TQQQ 未来60日上涨概率抬升（如 BIAS60≤-10% 上涨概率73.9%），正偏离极端时 QQQ 下跌概率抬升（如 BIAS60≥+15% 未来252日下跌概率80.0%、BIAS126≥+25% 为85.7%但仅7事件）；正偏离中段多为动量延续，不看跌。年线等级来自年线 BIAS 研究：5年线&gt;60%持续约1年后熊市风险明显增加。历史概率不保证未来，极端阈值样本少。<b>仅作辅助提示，不构成信号，不改变策略规则、不作入场过滤</b>。数据不足、过期或未通过校验时显示不可用，年线序列不足对应天数时明确标注，不用短序列冒充。</p>
 </section>
 
 <section class="card">

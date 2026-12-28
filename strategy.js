@@ -174,6 +174,69 @@
     if (b60Value < 0) return { zone: 'mild', text: 'BIAS60 轻微负偏离，未到研究中的加仓区' };
     return { zone: 'none', text: 'BIAS60 非负偏离，不在进攻区' };
   }
+  /* 双向分层（2026-12-28 日线 BIAS 双向统计，QQQ 1999至今/TQQQ 2010后，独立事件口径）：
+   * 负偏离深 → TQQQ 未来60日上涨概率抬升；正偏离极端 → QQQ 未来60/252日下跌概率抬升。
+   * 正偏离中段多为动量延续，不看跌。仅提示，不构成信号、不作过滤。 */
+  function biasZone(n, value) {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return { zone: 'unavailable', label: '不可用', text: '数据不足或未通过校验' };
+    if (n === 30) {
+      if (value <= -0.05) return { zone: 'up', label: '上涨概率高', text: 'BIAS30≤-5% 历史 TQQQ 未来60日均值+22.4%、上涨概率75.6%（78事件）' };
+      if (value >= 0.08) return { zone: 'hot', label: '过热观察', text: 'BIAS30≥+8% 历史 QQQ 未来252日均值仅+2.6%、下跌概率44.3%（65事件），无明显下跌优势' };
+      return { zone: 'neutral', label: '中性', text: 'BIAS30 未到历史双向极端区（≤-5% 上涨概率高 / ≥+8% 过热）' };
+    }
+    if (n === 60) {
+      if (value <= -0.10) return { zone: 'up', label: '上涨概率高', text: 'BIAS60≤-10% 历史 TQQQ 未来60日均值+38.3%、上涨概率73.9%（23事件）；≤-12% 为+42.9%/87.5%（16事件）' };
+      if (value <= -0.08) return { zone: 'add', label: '开始加仓区', text: 'BIAS60 -8%~-10% 参考周线研究为开始加仓区（周线BIAS12≤-8%）' };
+      if (value >= 0.15) return { zone: 'down', label: '下跌风险高', text: 'BIAS60≥+15% 历史 QQQ 未来60日均值-2.6%/下跌概率63.6%、未来252日-25.4%/80.0%（22事件）' };
+      if (value >= 0.12) return { zone: 'hot', label: '偏热', text: 'BIAS60 +12%~+15% 历史未来收益仍为正但走弱，≥+15% 才进入下跌风险高区' };
+      return { zone: 'neutral', label: '中性', text: 'BIAS60 未到历史双向极端区（≤-10% 上涨概率高 / ≥+15% 下跌风险高）' };
+    }
+    if (n === 126) {
+      if (value <= -0.10) return { zone: 'up', label: '上涨概率高', text: 'BIAS126≤-10% 历史 TQQQ 未来60日均值+34.0%、上涨概率68.2%（22事件）；≤-15% 为+62.8%/87.5%（仅8事件）' };
+      if (value >= 0.25) return { zone: 'down', label: '下跌风险高', text: 'BIAS126≥+25% 历史 QQQ 未来252日均值-19.6%、下跌概率85.7%（仅7事件，小样本）' };
+      if (value >= 0.20) return { zone: 'hot', label: '偏热', text: 'BIAS126 +20%~+25% 历史未来收益仍为正（10事件），≥+25% 才进入下跌风险高区' };
+      return { zone: 'neutral', label: '中性', text: 'BIAS126 未到历史双向极端区（≤-10% 上涨概率高 / ≥+25% 下跌风险高）' };
+    }
+    return { zone: 'neutral', label: '中性', text: '' };
+  }
+  /* 年线偏离风险（2026-12-28 年线 BIAS 研究）：1年=252日/5年=1260日/10年=2520日均线。
+   * 序列不足对应天数时返回 null 并标注所需天数，严禁用短序列冒充年线。仅提示，不改信号。 */
+  function biasSeriesValue(prices, n, endIdx) {
+    if (endIdx + 1 < n) return null;
+    let sum = 0;
+    for (let i = endIdx - n + 1; i <= endIdx; i++) {
+      const c = prices[i] && prices[i].close;
+      if (!Number.isFinite(c) || c <= 0) return null;
+      sum += c;
+    }
+    return prices[endIdx].close / (sum / n) - 1;
+  }
+  function biasRunYears(prices, n, threshold) { // 当前连续高于阈值的年数（交易日/252）
+    let days = 0;
+    for (let i = prices.length - 1; i >= 0; i--) {
+      const v = biasSeriesValue(prices, n, i);
+      if (v == null || v <= threshold) break;
+      days++;
+    }
+    return days / 252;
+  }
+  function biasYearline(prices) {
+    if (!Array.isArray(prices) || !prices.length) return null;
+    const last = prices.length - 1;
+    const y1 = biasSeriesValue(prices, 252, last);
+    const y5 = biasSeriesValue(prices, 1260, last);
+    const y10 = biasSeriesValue(prices, 2520, last);
+    const run5gt60 = y5 == null ? null : biasRunYears(prices, 1260, 0.60);
+    let level = 'unavailable', label = '数据不足';
+    if (y5 != null || y10 != null) {
+      if ((y5 != null && y5 > 0.75) || (y10 != null && y10 > 1.50) || (run5gt60 != null && run5gt60 > 1)) { level = 'bubble'; label = '泡沫警戒'; }
+      else if ((y5 != null && y5 > 0.60 && run5gt60 > 0.5) || (y10 != null && y10 > 1.30)) { level = 'alert'; label = '警戒'; }
+      else if ((y5 != null && y5 >= 0.50) || (y10 != null && y10 >= 1.00) || (y1 != null && y1 > 0.20)) { level = 'hot'; label = '偏热'; }
+      else { level = 'normal'; label = '正常'; }
+    }
+    return { y1, y5, y10, run5gt60, level, label, bars: prices.length,
+      need: { y1: 252, y5: 1260, y10: 2520 } };
+  }
 
   /* ---------- 外部数据解析（纯函数；口径见 docs/接口测试报告.md 2026-12-27 实测） ---------- */
   const parsers = {
@@ -460,7 +523,7 @@
   return {
     RULES, le, ge, isDate, addDays, addMonths, daysBetween, isWeekday, nextWeekday, prevWeekday, weekdaysBetween,
     US_HOLIDAYS, US_EARLY_CLOSES, isHoliday, isTradingDay, nextTradingDay, prevTradingDay, tradingDaysBetween, parsers,
-    etClock, expectedSession, dropIncompleteBar, validatePrices, returns, bias, biasAll, biasHint, calcMacro, lastAtOrBefore,
+    etClock, expectedSession, dropIncompleteBar, validatePrices, returns, bias, biasAll, biasHint, biasZone, biasYearline, calcMacro, lastAtOrBefore,
     activeProtection, startProtection, cancelProtection,
     activeEvent, eventWindowEnd, attributionFor, startEvent, endEvent, editEvent,
     baseSignal, evaluate

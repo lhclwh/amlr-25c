@@ -153,7 +153,7 @@
     {
       id: 'yahoo', name: 'Yahoo Finance', adj: '拆股+分红复权(adjclose)',
       // 注意：range=max 会被 Yahoo 降为月线（2026-12-27 实测仅205点），必须用 period1/period2 取日线
-      url: 'https://query1.finance.yahoo.com/v8/finance/chart/QQQ?period1=1262304000&period2=4102444800&interval=1d&includeAdjustedClose=true&events=div%2Csplits',
+      url: 'https://query1.finance.yahoo.com/v8/finance/chart/QQQ?period1=915148800&period2=4102444800&interval=1d&includeAdjustedClose=true&events=div%2Csplits',
       validate: s => s.includes('"chart"'),
       parse: s => {
         const res = (((JSON.parse(s) || {}).chart || {}).result || [])[0];
@@ -172,7 +172,7 @@
     },
     {
       id: 'eastmoney', name: '东方财富（国内兜底）', adj: '前复权(fqt=1，2026-12-27实测与Yahoo adjclose一致)',
-      url: 'https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=105.QQQ&ut=fa5fd1943c7b386f172d6893dbfba10b&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61&klt=101&fqt=1&beg=20100101&end=20500101',
+      url: 'https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=105.QQQ&ut=fa5fd1943c7b386f172d6893dbfba10b&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61&klt=101&fqt=1&beg=19990101&end=20500101',
       validate: s => s.includes('"klines"'),
       parse: s => {
         const k = (JSON.parse(s).data || {}).klines;
@@ -194,7 +194,7 @@
       try {
         setBusyText('获取行情：' + p.name + '（多线路竞速，最多约8秒）…');
         const r = await fetchChain('行情/' + p.name, p.url, p.validate);
-        const raw = p.parse(r.text).filter(x => x.date >= '2010-01-01');
+        const raw = p.parse(r.text).filter(x => x.date >= '1999-01-01');
         const v = A.validatePrices(raw, new Date());
         if (!v.ok) {
           record({ label: '行情校验/' + p.name, route: r.route, ok: false, ms: 0, error: v.errors.join('；') });
@@ -391,15 +391,34 @@
     // --- BIAS 乖离率（日线辅助指标；仅行情通过校验时计算，过期/校验失败显示不可用，不用旧数据冒充）
     if (c.pv && c.pv.ok) {
       const bs = A.biasAll(c.pv.prices);
+      const zoneOf = (n, b) => A.biasZone(n, b ? b.value : null);
+      const z30 = zoneOf(30, bs.b30), z60 = zoneOf(60, bs.b60), z126 = zoneOf(126, bs.b126);
       $('bias30').textContent = bs.b30 ? fPct(bs.b30.value) : '不可用';
       $('bias60').textContent = bs.b60 ? fPct(bs.b60.value) : '不可用';
       $('bias126').textContent = bs.b126 ? fPct(bs.b126.value) : '不可用';
+      $('bias30Zone').textContent = z30.label;
+      $('bias60Zone').textContent = z60.label;
+      $('bias126Zone').textContent = z126.label;
       const hint = A.biasHint(bs.b60 ? bs.b60.value : null);
-      const hcls = hint.zone === 'attack' ? 'banner warn' : hint.zone === 'add' ? 'banner info' : 'banner info';
-      $('biasHint').innerHTML = `<div class="${hcls}">${esc(hint.text)}</div>`;
+      $('biasHint').innerHTML = `<div class="banner info">${esc(hint.text)}</div>`;
+      $('biasZones').innerHTML = [z30, z60, z126].map(z =>
+        `<div><span class="pill">${esc(z.label)}</span> ${esc(z.text)}</div>`).join('');
+      const yl = A.biasYearline(c.pv.prices);
+      const yTxt = (v, need) => v == null ? `数据不足（需${need}日，现${yl.bars}日）` : fPct(v);
+      $('biasY1').textContent = yTxt(yl.y1, yl.need.y1);
+      $('biasY5').textContent = yTxt(yl.y5, yl.need.y5);
+      $('biasY10').textContent = yTxt(yl.y10, yl.need.y10);
+      const ycls = yl.level === 'bubble' || yl.level === 'alert' ? 'banner bad'
+        : yl.level === 'hot' ? 'banner warn' : 'banner info';
+      $('biasYearline').innerHTML = `<div class="${ycls}">年线偏离等级：<b>${esc(yl.label)}</b>` +
+        (yl.run5gt60 != null && yl.run5gt60 > 0 ? `；BIAS5年已连续高于60% 约 ${yl.run5gt60.toFixed(2)} 年（历史持续约1年后熊市风险明显增加）` : '') +
+        `。分层：正常 5年&lt;50%且10年&lt;100% / 偏热 5年50~60%或10年100~130% / 警戒 5年&gt;60%持续&gt;0.5年或10年&gt;130% / 泡沫警戒 5年&gt;75%或10年&gt;150%或5年&gt;60%持续&gt;1年。仅提示，小样本参考。</div>`;
     } else {
-      ['bias30', 'bias60', 'bias126'].forEach(k => $(k).textContent = '不可用');
+      ['bias30', 'bias60', 'bias126', 'biasY1', 'biasY5', 'biasY10'].forEach(k => $(k).textContent = '不可用');
+      ['bias30Zone', 'bias60Zone', 'bias126Zone'].forEach(k => $(k).textContent = '不可用');
       $('biasHint').innerHTML = '<div class="banner bad">BIAS 不可用：行情数据不足、过期或未通过校验，不使用旧数据计算。</div>';
+      $('biasZones').innerHTML = '';
+      $('biasYearline').innerHTML = '<div class="banner bad">年线偏离不可用：行情数据不足、过期或未通过校验。</div>';
     }
 
     // --- 宏观
