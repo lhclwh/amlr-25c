@@ -74,19 +74,22 @@
     const u = new URL(url);
     if (u.protocol !== 'https:' || !ALLOWED_HOSTS.has(u.hostname)) throw new Error('域名不在白名单：' + u.hostname);
   }
-  function routes() {
+  function routes(directFirst) {
     const list = [];
     // localhost（大陆本地版 local_server.py）：同源 /proxy 最稳，优先；失败自动回退。
     if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') {
       list.push({ name: '本地代理', wrap: u => '/proxy?url=' + encodeURIComponent(u) });
     }
-    // VPN 国外源版（单文件 file:// / 托管页）：Yahoo/FRED 无 CORS 头，直连必被跨域拦，
-    // 公共代理排在直连之前；三条公共代理与直连并行竞速，谁先返回有效数据用谁。
+    const proxies = [
+      { name: 'corsproxy.io', wrap: u => 'https://corsproxy.io/?url=' + encodeURIComponent(u) },
+      { name: 'AllOrigins', wrap: u => 'https://api.allorigins.win/raw?url=' + encodeURIComponent(u) },
+      { name: 'isomorphic-git', wrap: u => 'https://cors.isomorphic-git.org/' + u }
+    ];
+    const direct = { name: '直连', wrap: u => u };
+    // 可直连源（BLS/纽约联储有 CORS 头）：直连排最前并与其余线路竞速，
+    // 不被公共代理的慢/限流拖住；无 CORS 源（Yahoo/FRED）：公共代理在前、直连兜底竞速。
     // 公共代理免费、不保证可用，可能限流/变更，未实测，需真机验证。
-    list.push({ name: 'corsproxy.io', wrap: u => 'https://corsproxy.io/?url=' + encodeURIComponent(u) });
-    list.push({ name: 'AllOrigins', wrap: u => 'https://api.allorigins.win/raw?url=' + encodeURIComponent(u) });
-    list.push({ name: 'isomorphic-git', wrap: u => 'https://cors.isomorphic-git.org/' + u });
-    list.push({ name: '直连', wrap: u => u });
+    if (directFirst) list.push(direct, ...proxies); else list.push(...proxies, direct);
     const w = (core.config.workerUrl || '').trim().replace(/\/+$/, '');
     if (/^https:\/\//.test(w)) list.push({ name: '自建代理', wrap: u => w + '/?url=' + encodeURIComponent(u) });
     return list;
@@ -109,9 +112,9 @@
     if (attempts.length > 150) attempts.length = 150;
   }
   const ROUTE_TIMEOUT_MS = 8000; // 单线路超时上限；并行竞速下最坏等待约 8 秒/数据源，不再串行叠加
-  async function fetchChain(label, url, validator, timeout = ROUTE_TIMEOUT_MS) {
+  async function fetchChain(label, url, validator, timeout = ROUTE_TIMEOUT_MS, opts) {
     assertAllowed(url);
-    const rs = routes();
+    const rs = routes(opts && opts.directFirst);
     const ctls = rs.map(() => new AbortController());
     const errs = [];
     let settled = false;
@@ -218,7 +221,7 @@
    * ===================================================== */
   const MACRO = [
     { id: 'CPIAUCSL', name: 'CPI', min: 30, backup: {
-        name: 'BLS(CUSR0000SA0,季调CPI,与FRED同源同值)', min: 30,
+        name: 'BLS(CUSR0000SA0,季调CPI,与FRED同源同值)', min: 30, directFirst: true,
         url: () => `https://api.bls.gov/publicAPI/v2/timeseries/data/CUSR0000SA0?startyear=${new Date().getFullYear() - 4}&endyear=${new Date().getFullYear()}`,
         validate: t => t.includes('CUSR0000SA0'), parse: t => A.parsers.bls(t) } },
     { id: 'DGS2', name: '2年期国债收益率', min: 200, backup: {
@@ -226,7 +229,7 @@
         url: () => 'https://home.treasury.gov/sites/default/files/interest-rates/yield.xml',
         validate: t => t.includes('BC_2YEAR'), parse: t => A.parsers.treasuryYield2Y(t) } },
     { id: 'FEDFUNDS', name: '联邦基金利率', min: 20, backup: {
-        name: '纽约联储EFFR月均值(剔除未结束当月)', min: 8,
+        name: '纽约联储EFFR月均值(剔除未结束当月)', min: 8, directFirst: true,
         url: () => `https://markets.newyorkfed.org/api/rates/unsecured/effr/search.json?startDate=${A.addMonths(localDate(), -14)}&endDate=${localDate()}&type=rate`,
         validate: t => t.includes('refRates'), parse: t => A.parsers.nyFedEffrMonthly(t, localDate()) } },
     { id: 'CSUSHPINSA', name: '房价指数', min: 30 },
@@ -242,47 +245,70 @@
     if (rows[rows.length - 1].date > A.addDays(localDate(), 2)) throw new Error('最新观察日期在未来');
   }
   async function updateMacro(force) {
-    const today = localDate(), errs = [];
+    const today = localDate(), errs = [], staleUsed = [];
     macroCache = macroCache || { series: {} };
-    // 五项指标并行获取（各自内部多线路竞速），避免串行等待造成长时间卡顿
+    if (!macroCache.series) macroCache.series = {};
+    macroCache.lastAttemptDate = today;
+    // 五项指标并行获取；每项内部多源并行竞速，单源/单指标失败不拖死整体。
     await Promise.all(MACRO.map(async m => {
       const cur = macroCache.series[m.id];
       if (!force && cur && cur.fetchedDate === today) return; // 今天已成功的指标不重复获取
-      // 依次尝试：FRED → 独立备用源(BLS/财政部/纽约联储) → ALFRED vintage(今日版本)
-      const sources = [
-        { name: 'FRED', min: m.min, url: 'https://fred.stlouisfed.org/graph/fredgraph.csv?id=' + m.id + '&cosd=2018-01-01',
-          validate: t => (t.trim().split(/\r?\n/)[0] || '').includes(m.id), parse: t => A.parsers.fredCsv(t) }
-      ];
-      if (m.backup) sources.push({ name: m.backup.name, min: m.backup.min, mergeWithCache: m.backup.mergeWithCache,
-        url: m.backup.url(), validate: m.backup.validate, parse: m.backup.parse });
-      sources.push({ name: 'ALFRED(vintage=' + today + ')', min: m.min, vintageDate: today,
+      const fred = { name: 'FRED', min: m.min, url: 'https://fred.stlouisfed.org/graph/fredgraph.csv?id=' + m.id + '&cosd=2018-01-01',
+        validate: t => (t.trim().split(/\r?\n/)[0] || '').includes(m.id), parse: t => A.parsers.fredCsv(t) };
+      const alfred = { name: 'ALFRED(vintage=' + today + ')', min: m.min, vintageDate: today,
         url: alfredUrl(m.id, today),
-        validate: t => (t.trim().split(/\r?\n/)[0] || '').includes(m.id), parse: t => A.parsers.fredCsv(t) });
-      let done = false;
-      for (const src of sources) {
-        try {
-          setBusyText('获取宏观（5项并行）：' + m.id + '（' + src.name + '）…');
-          const r = await fetchChain('宏观/' + m.id + '/' + src.name, src.url, src.validate);
-          let rows = src.parse(r.text);
-          if (src.mergeWithCache && cur && Array.isArray(cur.rows)) rows = A.parsers.mergeRows(cur.rows, rows);
-          checkMacroRows(rows, src.min);
-          macroCache.series[m.id] = { rows, route: r.route, fetchedAt: new Date().toISOString(), fetchedDate: today,
-            lastObs: rows[rows.length - 1].date, source: src.name, vintageDate: src.vintageDate || null };
-          record({ label: '宏观校验/' + m.id, route: r.route, ok: true, ms: 0, note: `来源 ${src.name}，最新观察日 ${rows[rows.length - 1].date}` });
-          done = true; break;
-        } catch (e) {
-          record({ label: '宏观校验/' + m.id + '/' + src.name, route: '-', ok: false, ms: 0, error: e.message });
-          if (src === sources[sources.length - 1]) errs.push(m.id + '：' + e.message);
-        }
+        validate: t => (t.trim().split(/\r?\n/)[0] || '').includes(m.id), parse: t => A.parsers.fredCsv(t) };
+      // 失效根因修复：旧逻辑串行 FRED→备用→ALFRED，FRED 无 CORS 靠公共代理，
+      // 房价/STLFSI4 又无可直连备用，代理一挂整组报失效且每源串等 8 秒。
+      // 新逻辑：可直连备用源（BLS/纽约联储，CORS 直连）与 FRED 并行竞速，先通过
+      // 解析+行数校验者胜出；两者都失败才试 ALFRED。财政部备用同样参与竞速。
+      const firstWave = [];
+      if (m.backup) firstWave.push({ name: m.backup.name, min: m.backup.min, mergeWithCache: m.backup.mergeWithCache,
+        directFirst: !!m.backup.directFirst, url: m.backup.url(), validate: m.backup.validate, parse: m.backup.parse });
+      firstWave.push(fred);
+      const trySource = async src => {
+        const r = await fetchChain('宏观/' + m.id + '/' + src.name, src.url, src.validate, ROUTE_TIMEOUT_MS, { directFirst: src.directFirst });
+        let rows = src.parse(r.text);
+        if (src.mergeWithCache && cur && Array.isArray(cur.rows)) rows = A.parsers.mergeRows(cur.rows, rows);
+        checkMacroRows(rows, src.min);
+        return { src, r, rows };
+      };
+      let win = null, lastErr = null;
+      try { win = await Promise.any(firstWave.map(trySource)); }
+      catch (e) {
+        try { win = await trySource(alfred); }
+        catch (e2) { lastErr = e2; }
       }
-      if (!done) { /* 全部来源失败：保留旧缓存，宏观年龄会增长并最终拒绝出信号 */ }
+      if (win) {
+        const { src, r, rows } = win;
+        macroCache.series[m.id] = { rows, route: r.route, fetchedAt: new Date().toISOString(), fetchedDate: today,
+          lastObs: rows[rows.length - 1].date, source: src.name, vintageDate: src.vintageDate || null };
+        record({ label: '宏观校验/' + m.id, route: r.route, ok: true, ms: 0, note: `来源 ${src.name}，最新观察日 ${rows[rows.length - 1].date}` });
+      } else {
+        const msg = lastErr ? lastErr.message : '全部来源失败';
+        record({ label: '宏观校验/' + m.id, route: '-', ok: false, ms: 0, error: msg });
+        if (cur && Array.isArray(cur.rows) && cur.rows.length) {
+          // 旧数据顶替：保留上次成功值，标注尝试失败；新数据成功后自动替换
+          cur.lastAttemptDate = today; cur.lastError = msg;
+          staleUsed.push(m.id);
+        } else errs.push(m.id + '：' + msg);
+      }
     }));
     macroCache.updatedAt = new Date().toISOString();
-    const allToday = MACRO.every(m => macroCache.series[m.id] && macroCache.series[m.id].fetchedDate === today);
-    if (allToday) core.success.macro = today;
+    const allCached = MACRO.every(m => macroCache.series[m.id] && macroCache.series[m.id].rows && macroCache.series[m.id].rows.length);
+    // 当天已尝试且五项都有缓存（新或旧）→ 当天不再自动重试，避免每次打开都卡在抓宏观；
+    // 手动「重新更新数据」仍强制重试。宏观月度更新为主，不必天天抓。
+    if (allCached) core.success.macro = today;
+    macroCache.staleUsed = staleUsed;
     await Promise.all([saveMacro(), saveAttempts(), saveCore()]);
-    if (!errs.length) { log('data', '宏观数据更新成功（5项）'); lastErrors.macro = ''; }
-    else { log('data', '宏观数据部分失败：' + errs.map(x => x.split('：')[0]).join('、'), errs); throw new Error(errs.join('；')); }
+    if (!errs.length && !staleUsed.length) { log('data', '宏观数据更新成功（5项）'); lastErrors.macro = ''; }
+    else if (!errs.length) {
+      log('data', '宏观部分指标更新失败，已使用旧数据顶替：' + staleUsed.join('、'));
+      lastErrors.macro = ''; // 有旧数据可用，不报失效；界面以旧数据横幅提示
+    } else {
+      log('data', '宏观数据缺失（无缓存可用）：' + errs.map(x => x.split('：')[0]).join('、'), errs);
+      throw new Error(errs.join('；'));
+    }
   }
   const macroData = () => { const d = {}; if (macroCache) for (const m of MACRO) if (macroCache.series[m.id]) d[m.id] = macroCache.series[m.id].rows; return d; };
 
@@ -306,15 +332,22 @@
     const prices = pv && pv.ok ? pv.prices : null;
     const macro = macroCache && Object.keys(macroData()).length ? A.calcMacro(macroData()) : null;
     let macroAgeDays = null;
-    if (macroCache) {
-      const ages = Object.values(macroCache.series).map(s => A.daysBetween(s.fetchedDate, today));
-      if (ages.length) macroAgeDays = Math.max(...ages);
-    }
+    const macroMeta = MACRO.map(m => {
+      const s = macroCache && macroCache.series ? macroCache.series[m.id] : null;
+      if (!s || !Array.isArray(s.rows) || !s.rows.length)
+        return { id: m.id, name: m.name, missing: true };
+      const ageDays = s.fetchedDate ? Math.max(0, A.daysBetween(s.fetchedDate, today)) : null;
+      return { id: m.id, name: m.name, missing: false, value: s.rows[s.rows.length - 1].value,
+        lastObs: s.lastObs || s.rows[s.rows.length - 1].date, source: s.source || 'FRED', route: s.route || '',
+        fetchedDate: s.fetchedDate || null, ageDays, stale: ageDays != null && ageDays > 0 };
+    });
+    const ages = macroMeta.filter(x => !x.missing && x.ageDays != null).map(x => x.ageDays);
+    if (ages.length) macroAgeDays = Math.max(...ages);
     const out = A.evaluate({
       prices, priceProblem: pv ? pv.errors.join('；') : '尚未获取行情', macro, macroAgeDays,
       holding: core.holding, protections: core.protections, events: core.events, today
     });
-    return { now, today, pv, macro, macroAgeDays, out };
+    return { now, today, pv, macro, macroAgeDays, macroMeta, out };
   }
 
   /* =====================================================
@@ -335,7 +368,8 @@
     $('warnings').innerHTML = o.warnings.map(w => `<div class="banner warn">${esc(w)}</div>`).join('');
     $('altSignal').innerHTML = (o.status === 'CANDIDATE' && o.base)
       ? `<div class="banner info">若人工判定<b>不是</b>独立系统性风险（例如归属原事件），常规价格信号为：<b>${esc(o.base.action === 'TO_TQQQ' ? '切换TQQQ' : o.base.action === 'TO_QQQ' ? '切回QQQ' : '保持' + core.holding)}</b>——${esc(o.base.reason)}</div>` : '';
-    $('updateTime').textContent = `行情抓取：${priceCache ? fmtTime(priceCache.fetchedAt) : '未更新'}；宏观抓取：${macroCache && macroCache.updatedAt ? fmtTime(macroCache.updatedAt) : '未更新'}`;
+    const macroStale = c.macroMeta.filter(x => x.stale), macroMissing = c.macroMeta.filter(x => x.missing);
+    $('updateTime').textContent = `行情抓取：${priceCache ? fmtTime(priceCache.fetchedAt) : '未更新'}；宏观：${macroMissing.length ? '缺失 ' + macroMissing.map(x => x.id).join('、') : macroStale.length ? `使用旧数据（最旧已 ${c.macroAgeDays} 天未更新）` : macroCache ? '已更新（' + fmtTime(macroCache.updatedAt) + '）' : '未更新'}`;
 
     // --- 行情
     const r = o.returns;
@@ -385,7 +419,15 @@
       tb.push(`<tr><td colspan="3" class="muted">CPI风险 ${flagTxt(m.flags.cpi)} · 利率风险 ${flagTxt(m.flags.rate)} · 房价风险 ${flagTxt(m.flags.home)} · 金融风险 ${flagTxt(m.flags.fin)}</td></tr>`);
     } else tb.push('<tr><td colspan="3" class="muted">暂无宏观数据</td></tr>');
     document.querySelector('#macroTable tbody').innerHTML = tb.join('');
-    $('macroSource').textContent = macroCache ? '来源：FRED 为主，失败时自动切 BLS/财政部/纽约联储/ALFRED 备用源（每项来源见接口状态）；显示当前可见最新值含后续修订，本应用不做历史回测' : '';
+    const staleMeta = c.macroMeta.filter(x => x.stale), missMeta = c.macroMeta.filter(x => x.missing);
+    const oldest = staleMeta.slice().sort((a, b) => b.ageDays - a.ageDays)[0];
+    $('macroBanner').innerHTML =
+      (missMeta.length ? `<div class="banner bad">宏观指标缺失且无缓存：${missMeta.map(x => esc(x.id)).join('、')}，无法排除保护候选，暂不出信号。</div>` : '') +
+      (oldest ? `<div class="banner ${oldest.ageDays > 60 ? 'bad' : 'warn'}">宏观数据为旧数据：${staleMeta.map(x => esc(x.id)).join('、')} 未能更新，最旧抓取于 ${esc(oldest.fetchedDate)}，已 ${oldest.ageDays} 天未更新${oldest.ageDays > 60 ? '（超过60天，风险判断可能滞后，请人工核对）' : ''}。宏观以月度发布为主，不必天天更新；新数据获取成功后自动替换。</div>` : '');
+    $('macroDetail').innerHTML = c.macroMeta.map(x => x.missing
+      ? `<div>${esc(x.id)}（${esc(x.name)}）：<span class="no">缺失，无缓存</span></div>`
+      : `<div>${esc(x.id)}（${esc(x.name)}）：最新值 ${f2(x.value)} · 观察日 ${esc(x.lastObs)} · 来源 ${esc(x.source)}${x.route ? ' / ' + esc(x.route) : ''} · 抓取 ${esc(x.fetchedDate || '—')} · ${x.stale ? `<span class="hit">旧数据，已 ${x.ageDays} 天未更新</span>` : '<span class="ok">今日已更新</span>'}</div>`).join('');
+    $('macroSource').textContent = macroCache ? '来源：可直连备用源（BLS/纽约联储）与 FRED 并行竞速，失败切财政部/ALFRED；获取失败时用上次成功缓存顶替并标注天数。显示当前可见最新值含后续修订，本应用不做历史回测' : '';
 
     // --- 仓位与保护
     $('holding').textContent = core.holding;
@@ -424,7 +466,7 @@
     if (macroCache) {
       const parts = MACRO.map(m => { const s = macroCache.series[m.id]; return s ? `${m.id}（${esc(s.source || 'FRED')} / ${esc(s.route)}，抓取${esc(s.fetchedDate)}，观察${esc(s.lastObs)}）` : `<span class="no">${m.id}：缺失</span>`; });
       lines.push(`<div>宏观接口：<br><span class="muted">${parts.join('<br>')}</span></div>`);
-      lines.push(`<div>宏观数据是否过期：${c.macroAgeDays == null ? '—' : c.macroAgeDays > 7 ? '<span class="no">已过期（>7天，不出信号）</span>' : c.macroAgeDays > 2 ? '<span class="hit">偏旧</span>' : '<span class="ok">正常</span>'}</div>`);
+      lines.push(`<div>宏观数据年龄：${c.macroAgeDays == null ? '—' : c.macroAgeDays > 60 ? `<span class="no">旧数据已 ${c.macroAgeDays} 天（>60天，强提示人工核对，仍允许信号）</span>` : c.macroAgeDays > 0 ? `<span class="hit">使用旧数据，最旧已 ${c.macroAgeDays} 天未更新（允许信号）</span>` : '<span class="ok">今日已更新</span>'}</div>`);
     } else lines.push('<div>宏观接口：<span class="no">尚无有效数据</span></div>');
     const fail = attempts.find(a => !a.ok);
     lines.push(`<div>最近请求：${attempts[0] ? fmtTime(attempts[0].t) : '—'}</div>`);

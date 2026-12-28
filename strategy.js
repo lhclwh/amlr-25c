@@ -426,12 +426,17 @@
       out.reason = '无法排除宏观保护候选，不生成调仓信号';
       return out;
     }
-    if (i.macroAgeDays != null && i.macroAgeDays > 7) {
-      out.status = 'BLOCKED'; out.action = 'NONE'; out.headline = '宏观数据已过期，暂不出信号';
-      out.reason = `宏观数据已 ${i.macroAgeDays} 天未成功更新（上限 7 天）`;
-      return out;
-    }
-    if (i.macroAgeDays != null && i.macroAgeDays > 2) out.warnings.push(`宏观数据已 ${i.macroAgeDays} 天未更新`);
+    // 宏观旧数据顶替（2026-12-28 用户明确要求）：CPI/房价本就月度滞后，宏观不必天天更新。
+    // 有缓存值时允许出信号，但醒目提示数据年龄；>60 天风险升级（可能错过两期月度发布），
+    // 仍允许信号但强提示人工核对——宏观只是保护候选的门，永久封锁信号比用旧宏观更糟。
+    // 完全无缓存（i.macro 为 null）或指标缺失致候选无法排除（undetermined）仍拒绝，见下。
+    // 行情过期拒绝逻辑不变（validatePrices），RULES 阈值不变。
+    if (i.macroAgeDays != null && i.macroAgeDays > 60)
+      out.warnings.push(`⚠ 宏观数据已 ${i.macroAgeDays} 天未更新（超过60天，可能错过两期月度发布）：当前使用旧宏观数据，风险判断可能滞后，请人工核对后再依据信号操作`);
+    else if (i.macroAgeDays != null && i.macroAgeDays > 7)
+      out.warnings.push(`宏观数据为旧数据：已 ${i.macroAgeDays} 天未更新，新数据获取成功后自动替换`);
+    else if (i.macroAgeDays != null && i.macroAgeDays > 2)
+      out.warnings.push(`宏观数据已 ${i.macroAgeDays} 天未更新`);
 
     if (i.macro.candidate) {
       out.status = 'CANDIDATE'; out.action = 'NONE'; out.headline = '宏观风险保护候选';
