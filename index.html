@@ -1,18 +1,36 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#14181f">
+<meta name="theme-color" content="#0e1116">
+<script>/* 主题：默认深色，用户切换后记住选择（仅本机） */
+try{var t=localStorage.getItem('amlr25c-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t;}catch(e){}</script>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <title>AMLR_25-C 策略面板</title>
 <style>
 :root{
+  /* 默认深色：深灰近黑底、卡片分层、浅色文字；颜色只给信号与状态 */
+  --bg:#0e1116; --card:#171c24; --ink:#eef1f6; --ink2:#c3cad6; --muted:#98a2b3;
+  --line:#262e3a; --line2:#202834;
+  --go:#34d399; --warn:#fbbf24; --bad:#f87171; --accent:#60a5fa;
+  --hero:#171c24; --hero-ink:#f5f7fa; --hero-muted:#a7b0bf;
+  --btn:#1e2530; --btn-line:#333e4e; --input:#12161e;
+  --banner-warn-bg:#2e2410; --banner-warn-line:#6b5416; --banner-warn-ink:#fde68a;
+  --banner-bad-bg:#33191c; --banner-bad-line:#7f2f3a; --banner-bad-ink:#fecaca;
+  --banner-info-bg:#16263c; --banner-info-line:#2f4d70; --banner-info-ink:#bcd4ef;
+  --note-ink:#c3cad6;
+}
+html[data-theme="light"]{
   --bg:#f3f4f6; --card:#ffffff; --ink:#161a22; --ink2:#3d4454; --muted:#5c6575;
   --line:#e4e7ec; --line2:#eef0f3;
   --go:#0a7d4f; --warn:#b45309; --bad:#c23b2e; --accent:#1d4ed8;
-  --hero:#14181f; --hero-ink:#f5f7fa; --hero-muted:#a7b0bf;
+  --hero:#14181f; --btn:#ffffff; --btn-line:#cfd5de; --input:#ffffff;
+  --banner-warn-bg:#fdf6e9; --banner-warn-line:#ecd9ae; --banner-warn-ink:#7c4a03;
+  --banner-bad-bg:#fdf0ee; --banner-bad-line:#f0c4bd; --banner-bad-ink:#8c2b20;
+  --banner-info-bg:#eef3fd; --banner-info-line:#c9d9f6; --banner-info-ink:#274b8f;
+  --note-ink:#454e5e;
 }
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
@@ -20,7 +38,7 @@ body{margin:0;background:var(--bg);color:var(--ink);
   font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif;
   padding-bottom:calc(28px + env(safe-area-inset-bottom))}
 main{max-width:720px;margin:auto;padding:20px 16px 0}
-header{margin:6px 2px 16px}
+header{margin:6px 2px 16px;display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
 .eyebrow{font-size:12px;letter-spacing:.14em;color:var(--muted);font-weight:600}
 h1{font-size:26px;line-height:1.2;margin:4px 0 2px;font-weight:700;letter-spacing:-.01em}
 .sub{font-size:13px;color:var(--muted)}
@@ -37,9 +55,11 @@ h3{font-size:13px;margin:18px 0 10px;font-weight:700;color:var(--ink2)}
 .sig.go{color:#4ade9c}.sig.warn{color:#fbbf24}.sig.bad{color:#f87171}.sig.hold{color:var(--hero-ink)}
 .hero .reason{font-size:14.5px;line-height:1.65;color:#d7dde7}
 .hero .exec{font-size:13.5px;line-height:1.65;color:var(--hero-muted);margin-top:4px}
+.hero{border:1px solid var(--line)}
 .hero .meta{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:16px;padding-top:14px;border-top:1px solid #262d38}
 .hero .meta .muted{color:var(--hero-muted);margin:0}
 .hero button.primary{background:#f5f7fa;color:#14181f;border-color:#f5f7fa}
+.hero button:not(.primary){background:transparent}
 .hero button:not(.primary){background:transparent;color:var(--hero-ink);border-color:#3a4353}
 
 /* —— 指标格：数值突出，标签退后但清晰 —— */
@@ -54,28 +74,29 @@ h3{font-size:13px;margin:18px 0 10px;font-weight:700;color:var(--ink2)}
 
 /* —— 次要信息：小一号、灰一档，但对比度与行距足够 —— */
 .muted{color:var(--muted);font-size:13px;line-height:1.7}
-.note{color:#454e5e;font-size:13.5px;line-height:1.8;margin:14px 0 0}
+.note{color:var(--note-ink);font-size:13.5px;line-height:1.8;margin:14px 0 0}
 .note b{color:var(--ink)}
 p.muted{margin:10px 0 0}
 
 /* —— 状态横幅：颜色只给状态 —— */
 .banner{border-radius:10px;padding:10px 12px;margin:10px 0;font-size:13.5px;line-height:1.65}
-.banner.warn{background:#fdf6e9;border:1px solid #ecd9ae;color:#7c4a03}
-.banner.bad{background:#fdf0ee;border:1px solid #f0c4bd;color:#8c2b20}
-.banner.info{background:#eef3fd;border:1px solid #c9d9f6;color:#274b8f}
+.banner.warn{background:var(--banner-warn-bg);border:1px solid var(--banner-warn-line);color:var(--banner-warn-ink)}
+.banner.bad{background:var(--banner-bad-bg);border:1px solid var(--banner-bad-line);color:var(--banner-bad-ink)}
+.banner.info{background:var(--banner-info-bg);border:1px solid var(--banner-info-line);color:var(--banner-info-ink)}
 .hero .banner.warn{background:#2e2410;border-color:#6b5416;color:#fde68a}
 .hero .banner.bad{background:#33191c;border-color:#7f2f3a;color:#fecaca}
 .hero .banner.info{background:#1a2739;border-color:#2f4d70;color:#bcd4ef}
 
-button{font:inherit;font-size:14px;padding:9px 14px;border-radius:10px;border:1px solid #cfd5de;
-  background:#fff;color:var(--ink);margin:3px 6px 3px 0;cursor:pointer}
+button{font:inherit;font-size:14px;padding:9px 14px;border-radius:10px;border:1px solid var(--btn-line);
+  background:var(--btn);color:var(--ink);margin:3px 6px 3px 0;cursor:pointer}
 button:active{transform:translateY(1px)}
 button:disabled{opacity:.5;cursor:default}
-button.primary{background:var(--ink);border-color:var(--ink);color:#fff;font-weight:600}
-button.danger{background:#fff;border-color:#e3b3ac;color:var(--bad)}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+html[data-theme="light"] button.primary{background:var(--ink);border-color:var(--ink)}
+button.danger{background:var(--btn);border-color:var(--banner-bad-line);color:var(--bad)}
 button.small{padding:4px 10px;font-size:12.5px;border-radius:8px}
 input,textarea,select{font:inherit;width:100%;padding:10px 12px;border-radius:10px;
-  border:1px solid #cfd5de;background:#fff;color:var(--ink);margin:6px 0 10px}
+  border:1px solid var(--btn-line);background:var(--input);color:var(--ink);margin:6px 0 10px}
 table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
 td,th{padding:9px 4px;border-bottom:1px solid var(--line2);text-align:left;vertical-align:top;line-height:1.55}
 th{font-size:12.5px;color:var(--muted);font-weight:600}
@@ -87,7 +108,7 @@ td.r,th.r{text-align:right}
 .list>div:last-child{border-bottom:none}
 .pill{display:inline-block;padding:1px 8px;border-radius:99px;font-size:12px;font-weight:600;
   background:var(--line2);color:var(--ink2);margin-right:6px}
-dialog{background:#fff;color:var(--ink);border:1px solid var(--line);border-radius:16px;
+dialog{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:16px;
   width:min(92vw,460px);padding:20px}
 dialog::backdrop{background:rgba(20,24,31,.5)}
 label{font-size:13.5px;color:var(--ink2)}
@@ -106,9 +127,12 @@ footer{margin:22px 2px 0;font-size:12.5px;line-height:1.7;color:var(--muted)}
 <body>
 <main>
 <header>
-  <div class="eyebrow">AMLR_25-C</div>
-  <h1>策略面板</h1>
-  <div class="sub">本地策略监控 · 不连接券商 · 不自动交易</div>
+  <div>
+    <div class="eyebrow">AMLR_25-C</div>
+    <h1>策略面板</h1>
+    <div class="sub">本地策略监控 · 不连接券商 · 不自动交易</div>
+  </div>
+  <button class="small" id="btnTheme" aria-label="切换深色/浅色主题">浅色</button>
 </header>
 <div id="storageWarn"></div>
 
@@ -144,16 +168,18 @@ footer{margin:22px 2px 0;font-size:12.5px;line-height:1.7;color:var(--muted)}
     <button class="small" id="btnRange126">近6个月</button>
     <button class="small primary" id="btnRange252">近1年</button>
     <button class="small" id="btnRange756">近3年</button>
+    <button class="small" id="btnKlineRetry">刷新K线</button>
   </div>
+  <p id="klineStatus" class="muted" style="margin:8px 0 0">K线加载中…</p>
   <div class="chart-wrap"><canvas id="klineCanvas" height="300"></canvas></div>
   <div id="klineTip"></div>
   <p id="klineNote" class="muted"></p>
   <div class="legend">
-    <div><span style="color:#7c3aed;font-weight:700">▲</span> <b>动态BIAS进攻</b>：DT20≤-5且Vpct&gt;33 首次满足，历史60日胜率71.6%/期望+4.43%（155样本）</div>
-    <div><span style="color:#2563eb;font-weight:700">●</span> <b>BIAS60进攻区</b>：BIAS60≤-10% 首次满足，历史TQQQ未来60日上涨概率73.9%（23事件）</div>
-    <div><span style="color:#dc2626;font-weight:700">▼</span> <b>BIAS60下跌风险区</b>：BIAS60≥+15% 首次满足，历史QQQ未来252日下跌概率80.0%（22事件）</div>
-    <div><span style="color:#059669;font-weight:700">■</span> <b>原策略入场条件</b>：63日收益率≤5% 首次满足</div>
-    <div><span style="color:#d97706;font-weight:700">■</span> <b>原策略退出条件</b>：126日收益率≥25% 首次满足</div>
+    <div><span style="color:#a78bfa;font-weight:700">▲</span> <b>动态BIAS进攻</b>：DT20≤-5且Vpct&gt;33 首次满足，历史60日胜率71.6%/期望+4.43%（155样本）</div>
+    <div><span style="color:#60a5fa;font-weight:700">●</span> <b>BIAS60进攻区</b>：BIAS60≤-10% 首次满足，历史TQQQ未来60日上涨概率73.9%（23事件）</div>
+    <div><span style="color:#f87171;font-weight:700">▼</span> <b>BIAS60下跌风险区</b>：BIAS60≥+15% 首次满足，历史QQQ未来252日下跌概率80.0%（22事件）</div>
+    <div><span style="color:#34d399;font-weight:700">■</span> <b>原策略入场条件</b>：63日收益率≤5% 首次满足</div>
+    <div><span style="color:#f59e0b;font-weight:700">■</span> <b>原策略退出条件</b>：126日收益率≥25% 首次满足</div>
   </div>
   <h3>当前区间最近标记</h3>
   <div id="klineMarkers" class="list"></div>
