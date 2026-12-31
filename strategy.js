@@ -101,7 +101,13 @@
     const dup = rows.length - new Set(rows.map(r => r.date)).size;
     if (dup) errors.push(`存在 ${dup} 个重复日期`);
 
-    const good = rows.filter(r => isDate(r.date) && Number.isFinite(r.close) && r.close > 0);
+    const good = rows.filter(r => isDate(r.date) && Number.isFinite(r.close) && r.close > 0).map(r => {
+      // OHLC 仅供 K线展示：合法才保留，非法只丢弃展示字段，绝不影响收盘价校验与信号口径
+      const o = Number(r.open), h = Number(r.high), l = Number(r.low);
+      const okOhlc = [o, h, l].every(v => Number.isFinite(v) && v > 0) &&
+        h >= Math.max(o, r.close) - 1e-9 && l <= Math.min(o, r.close) + 1e-9 && h >= l;
+      return okOhlc ? { date: r.date, open: o, high: h, low: l, close: r.close } : { date: r.date, close: r.close };
+    });
     const invalid = rows.length - good.length - badDate;
     if (invalid > 0) {
       const recentInvalid = rows.slice(-130).filter(r => !(Number.isFinite(r.close) && r.close > 0)).length;
@@ -306,6 +312,70 @@
       ma20, d, t, dt, v20, vpct, volZone, volLabel, state, label, text };
   }
 
+
+  /* ---------- K线标记（辅助指标条件首次满足日；仅展示，不参与信号/RULES） ----------
+   * 独立事件口径：条件连续成立只在首日打一个标记，避免连续刷屏。
+   * - dtAttack：DT20≤-5 且 Vpct>33.3（动态BIAS进攻条件，口径与 biasDT 完全一致）
+   * - bias60Low：BIAS60≤-10%（进攻区）；bias60High：BIAS60≥+15%（下跌风险区）
+   * - entry63：63日收益率≤5%（原策略正常入场条件首次满足）；exit126：126日收益率≥25%（原策略退出条件首次满足）
+   * 标记只是把条件成立日画在K线上，不改变任何交易规则。 */
+  function chartMarkers(prices) {
+    if (!Array.isArray(prices) || !prices.length) return [];
+    const closes = prices.map(p => p && p.close);
+    if (closes.some(c => !Number.isFinite(c) || c <= 0)) return [];
+    const n = closes.length;
+    const ma = w => { const out = new Array(n).fill(null); let sum = 0;
+      for (let i = 0; i < n; i++) { sum += closes[i]; if (i >= w) sum -= closes[i - w]; if (i >= w - 1) out[i] = sum / w; } return out; };
+    const ma20 = ma(20), ma60 = ma(60);
+    // T 与 DT20 逐日递推（与 biasDT 同口径）
+    const dt = new Array(n).fill(null); let t = 0;
+    for (let i = 19; i < n; i++) {
+      const d = (closes[i] / ma20[i] - 1) * 100;
+      if (d === 0) t = 0; else if (d > 0) t = t > 0 ? t + 1 : 1; else t = t < 0 ? t - 1 : -1;
+      dt[i] = d * Math.log1p(Math.abs(t));
+    }
+    // V20 逐日（20日收益样本标准差%）与 Vpct（252个V20平均秩分位，只用当日及之前）
+    const rets = new Array(n).fill(null);
+    for (let i = 1; i < n; i++) rets[i] = closes[i] / closes[i - 1] - 1;
+    const v20 = new Array(n).fill(null);
+    let s1 = 0, s2 = 0;
+    for (let i = 1; i < n; i++) {
+      s1 += rets[i]; s2 += rets[i] * rets[i];
+      if (i > 20) { s1 -= rets[i - 20]; s2 -= rets[i - 20] * rets[i - 20]; }
+      if (i >= 20) { const m = s1 / 20; v20[i] = Math.sqrt(Math.max(0, (s2 - 20 * m * m) / 19)) * 100; }
+    }
+    const vpct = new Array(n).fill(null);
+    for (let i = 271; i < n; i++) { // 需含当日共252个V20（首个V20在下标20）
+      let less = 0, equal = 0;
+      for (let k = i - 251; k <= i; k++) { if (v20[k] < v20[i]) less++; else if (v20[k] === v20[i]) equal++; }
+      vpct[i] = (less + (equal + 1) / 2) / 252 * 100;
+    }
+    const defs = [
+      // 独立事件以 DT20≤-5 连续区首日计，波动过滤看首日 Vpct（与研究报告159样本口径一致）
+      { type: 'dtAttack', label: '动态BIAS进攻', base: i => dt[i] != null && dt[i] <= -5,
+        cond: i => dt[i] != null && vpct[i] != null && dt[i] <= -5 && vpct[i] > 33.3,
+        value: i => `DT20 ${dt[i].toFixed(1)} · Vpct ${vpct[i].toFixed(0)}` },
+      { type: 'bias60Low', label: 'BIAS60进攻区', cond: i => ma60[i] != null && closes[i] / ma60[i] - 1 <= -0.10,
+        value: i => `BIAS60 ${((closes[i] / ma60[i] - 1) * 100).toFixed(1)}%` },
+      { type: 'bias60High', label: 'BIAS60下跌风险区', cond: i => ma60[i] != null && closes[i] / ma60[i] - 1 >= 0.15,
+        value: i => `BIAS60 ${((closes[i] / ma60[i] - 1) * 100).toFixed(1)}%` },
+      { type: 'entry63', label: '原策略入场条件', cond: i => i >= RULES.W63 && le(closes[i] / closes[i - RULES.W63] - 1, RULES.NORMAL_ENTRY_63_MAX),
+        value: i => `63日 ${((closes[i] / closes[i - RULES.W63] - 1) * 100).toFixed(1)}%` },
+      { type: 'exit126', label: '原策略退出条件', cond: i => i >= RULES.W126 && ge(closes[i] / closes[i - RULES.W126] - 1, RULES.EXIT_126_MIN),
+        value: i => `126日 ${((closes[i] / closes[i - RULES.W126] - 1) * 100).toFixed(1)}%` }
+    ];
+    const out = [];
+    for (const def of defs) {
+      let prev = false;
+      for (let i = 0; i < n; i++) {
+        const cur = !!def.cond(i);
+        if (cur && !prev) out.push({ index: i, date: prices[i].date, type: def.type, label: def.label, value: def.value(i) });
+        prev = !!(def.base ? def.base(i) : cur);
+      }
+    }
+    return out.sort((a, b) => a.index - b.index || (a.type < b.type ? -1 : 1));
+  }
+
   /* ---------- 外部数据解析（纯函数；口径见 docs/接口测试报告.md 2026-12-27 实测） ---------- */
   const parsers = {
     // FRED / ALFRED CSV：表头 observation_date,<ID> 或 <ID>_YYYYMMDD（vintage）
@@ -320,7 +390,7 @@
     sinaDailyK(text) {
       const arr = JSON.parse(text);
       if (!Array.isArray(arr) || !arr.length) throw new Error('新浪响应不是非空数组');
-      return arr.map(x => ({ date: x.d, close: Number(x.c) }));
+      return arr.map(x => ({ date: x.d, open: Number(x.o), high: Number(x.h), low: Number(x.l), close: Number(x.c) }));
     },
     // BLS publicAPI v2 JSON：data 为降序，period M01–M12（M13 为年均值，剔除）
     bls(text) {
@@ -592,7 +662,7 @@
     RULES, le, ge, isDate, addDays, addMonths, daysBetween, isWeekday, nextWeekday, prevWeekday, weekdaysBetween,
     US_HOLIDAYS, US_EARLY_CLOSES, isHoliday, isTradingDay, nextTradingDay, prevTradingDay, tradingDaysBetween, parsers,
     etClock, expectedSession, dropIncompleteBar, validatePrices, returns, bias, biasAll, biasHint, biasZone, biasYearline, biasDT, calcMacro, lastAtOrBefore,
-    activeProtection, startProtection, cancelProtection,
+    chartMarkers, activeProtection, startProtection, cancelProtection,
     activeEvent, eventWindowEnd, attributionFor, startEvent, endEvent, editEvent,
     baseSignal, evaluate
   };

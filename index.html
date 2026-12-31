@@ -3,63 +3,131 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#101827">
+<meta name="theme-color" content="#14181f">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <title>AMLR_25-C 策略面板</title>
 <style>
+:root{
+  --bg:#f3f4f6; --card:#ffffff; --ink:#161a22; --ink2:#3d4454; --muted:#5c6575;
+  --line:#e4e7ec; --line2:#eef0f3;
+  --go:#0a7d4f; --warn:#b45309; --bad:#c23b2e; --accent:#1d4ed8;
+  --hero:#14181f; --hero-ink:#f5f7fa; --hero-muted:#a7b0bf;
+}
 *{box-sizing:border-box}
-body{margin:0;background:#0b1220;color:#e8eef7;font:15px/1.45 -apple-system,"Segoe UI",Roboto,"Noto Sans SC",sans-serif;padding-bottom:env(safe-area-inset-bottom)}
-main{max-width:760px;margin:auto;padding:14px}
-h1{font-size:21px;margin:4px 0 2px}h2{font-size:16px;margin:0 0 10px}
-.card{background:#142136;border:1px solid #2b3d55;border-radius:13px;padding:14px;margin:12px 0}
-.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:9px}
-.metric{background:#1b2b42;padding:10px;border-radius:9px;font-size:12px;color:#9fb0c5}
-.metric b{display:block;font-size:18px;margin-top:3px;color:#e8eef7;word-break:break-all}
-.muted{color:#9fb0c5;font-size:12px}
-.sig{font-size:22px;font-weight:700;margin:4px 0}
-.sig.go{color:#6ee7a0}.sig.warn{color:#fbbf24}.sig.bad{color:#f87171}.sig.hold{color:#e8eef7}
-.banner{border-radius:9px;padding:9px 11px;margin:8px 0;font-size:13px}
-.banner.warn{background:#3a2f12;border:1px solid #7a5f1c;color:#fde68a}
-.banner.bad{background:#3b1a1f;border:1px solid #7f2f3a;color:#fecaca}
-.banner.info{background:#16293f;border:1px solid #2f4d70;color:#bcd4ef}
-button{font:inherit;padding:10px 12px;border-radius:8px;border:1px solid #40536d;background:#20334c;color:#fff;margin:3px 3px 3px 0;cursor:pointer}
-button:disabled{opacity:.5}
-button.primary{background:#285987}button.danger{background:#713c43}button.small{padding:5px 9px;font-size:12px}
-input,textarea,select{font:inherit;width:100%;padding:9px;border-radius:8px;border:1px solid #40536d;background:#0f1a2b;color:#fff;margin:4px 0 8px}
-table{width:100%;border-collapse:collapse;font-size:13px}
-td,th{padding:7px 3px;border-bottom:1px solid #2b3d55;text-align:left;vertical-align:top}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);
+  font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif;
+  padding-bottom:calc(28px + env(safe-area-inset-bottom))}
+main{max-width:720px;margin:auto;padding:20px 16px 0}
+header{margin:6px 2px 16px}
+.eyebrow{font-size:12px;letter-spacing:.14em;color:var(--muted);font-weight:600}
+h1{font-size:26px;line-height:1.2;margin:4px 0 2px;font-weight:700;letter-spacing:-.01em}
+.sub{font-size:13px;color:var(--muted)}
+h2{font-size:15px;margin:0;font-weight:700}
+h3{font-size:13px;margin:18px 0 10px;font-weight:700;color:var(--ink2)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;margin:14px 0}
+.card-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:14px}
+.card-head .tag{font-size:12px;color:var(--muted);white-space:nowrap}
+
+/* —— 信号主卡：全页唯一的深色面，判断最大 —— */
+.hero{background:var(--hero);border-color:var(--hero);color:var(--hero-ink);padding:22px 20px}
+.hero .eyebrow{color:var(--hero-muted)}
+.sig{font-size:34px;line-height:1.25;font-weight:800;letter-spacing:-.01em;margin:8px 0 6px}
+.sig.go{color:#4ade9c}.sig.warn{color:#fbbf24}.sig.bad{color:#f87171}.sig.hold{color:var(--hero-ink)}
+.hero .reason{font-size:14.5px;line-height:1.65;color:#d7dde7}
+.hero .exec{font-size:13.5px;line-height:1.65;color:var(--hero-muted);margin-top:4px}
+.hero .meta{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:16px;padding-top:14px;border-top:1px solid #262d38}
+.hero .meta .muted{color:var(--hero-muted);margin:0}
+.hero button.primary{background:#f5f7fa;color:#14181f;border-color:#f5f7fa}
+.hero button:not(.primary){background:transparent;color:var(--hero-ink);border-color:#3a4353}
+
+/* —— 指标格：数值突出，标签退后但清晰 —— */
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:1px;background:var(--line2);border:1px solid var(--line2);border-radius:12px;overflow:hidden}
+.grid3{grid-template-columns:repeat(3,1fr)}
+.metric{background:var(--card);padding:12px 14px;font-size:12.5px;line-height:1.45;color:var(--muted)}
+.metric b{display:block;font-size:21px;line-height:1.3;margin-top:3px;color:var(--ink);font-weight:700;
+  font-variant-numeric:tabular-nums;word-break:break-all}
+.metric .zone{display:inline-block;margin-top:5px;font-size:12px;font-weight:600;color:var(--ink2);
+  background:var(--line2);border-radius:99px;padding:1px 8px}
+@media(max-width:480px){.grid3{grid-template-columns:repeat(3,1fr)}.metric{padding:10px}.metric b{font-size:17px}}
+
+/* —— 次要信息：小一号、灰一档，但对比度与行距足够 —— */
+.muted{color:var(--muted);font-size:13px;line-height:1.7}
+.note{color:#454e5e;font-size:13.5px;line-height:1.8;margin:14px 0 0}
+.note b{color:var(--ink)}
+p.muted{margin:10px 0 0}
+
+/* —— 状态横幅：颜色只给状态 —— */
+.banner{border-radius:10px;padding:10px 12px;margin:10px 0;font-size:13.5px;line-height:1.65}
+.banner.warn{background:#fdf6e9;border:1px solid #ecd9ae;color:#7c4a03}
+.banner.bad{background:#fdf0ee;border:1px solid #f0c4bd;color:#8c2b20}
+.banner.info{background:#eef3fd;border:1px solid #c9d9f6;color:#274b8f}
+.hero .banner.warn{background:#2e2410;border-color:#6b5416;color:#fde68a}
+.hero .banner.bad{background:#33191c;border-color:#7f2f3a;color:#fecaca}
+.hero .banner.info{background:#1a2739;border-color:#2f4d70;color:#bcd4ef}
+
+button{font:inherit;font-size:14px;padding:9px 14px;border-radius:10px;border:1px solid #cfd5de;
+  background:#fff;color:var(--ink);margin:3px 6px 3px 0;cursor:pointer}
+button:active{transform:translateY(1px)}
+button:disabled{opacity:.5;cursor:default}
+button.primary{background:var(--ink);border-color:var(--ink);color:#fff;font-weight:600}
+button.danger{background:#fff;border-color:#e3b3ac;color:var(--bad)}
+button.small{padding:4px 10px;font-size:12.5px;border-radius:8px}
+input,textarea,select{font:inherit;width:100%;padding:10px 12px;border-radius:10px;
+  border:1px solid #cfd5de;background:#fff;color:var(--ink);margin:6px 0 10px}
+table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
+td,th{padding:9px 4px;border-bottom:1px solid var(--line2);text-align:left;vertical-align:top;line-height:1.55}
+th{font-size:12.5px;color:var(--muted);font-weight:600}
 td.r,th.r{text-align:right}
-.ok{color:#6ee7a0}.no{color:#f87171}.na{color:#9fb0c5}.hit{color:#fbbf24}
-.list{max-height:260px;overflow:auto;font-size:12px}
-.list>div{padding:7px 0;border-bottom:1px solid #2b3d55}
-.pill{display:inline-block;padding:1px 7px;border-radius:99px;font-size:11px;background:#2b3d55;margin-left:4px}
-dialog{background:#142136;color:#e8eef7;border:1px solid #40536d;border-radius:14px;width:min(92vw,460px);padding:16px}
-dialog::backdrop{background:rgba(0,0,0,.6)}
-label{font-size:13px;color:#bcd4ef}
-details summary{cursor:pointer;color:#9fb0c5;font-size:13px;margin:6px 0}
+.ok{color:var(--go);font-weight:600}.no{color:var(--bad);font-weight:600}
+.na{color:var(--muted)}.hit{color:var(--warn);font-weight:600}
+.list{max-height:280px;overflow:auto;font-size:13.5px;line-height:1.7;color:var(--ink2)}
+.list>div{padding:9px 0;border-bottom:1px solid var(--line2)}
+.list>div:last-child{border-bottom:none}
+.pill{display:inline-block;padding:1px 8px;border-radius:99px;font-size:12px;font-weight:600;
+  background:var(--line2);color:var(--ink2);margin-right:6px}
+dialog{background:#fff;color:var(--ink);border:1px solid var(--line);border-radius:16px;
+  width:min(92vw,460px);padding:20px}
+dialog::backdrop{background:rgba(20,24,31,.5)}
+label{font-size:13.5px;color:var(--ink2)}
+details{margin-top:10px}
+details summary{cursor:pointer;color:var(--accent);font-size:13.5px;font-weight:600;padding:4px 0}
+.chart-wrap{margin-top:6px}
+#klineCanvas{width:100%;display:block;touch-action:pan-y}
+.chart-tools{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.chart-tools button{margin:0}
+.legend{font-size:13px;line-height:1.85;color:var(--ink2);margin-top:10px}
+.legend b{color:var(--ink)}
+#klineTip{font-size:13.5px;line-height:1.7;color:var(--ink2);min-height:24px;margin-top:8px}
+footer{margin:22px 2px 0;font-size:12.5px;line-height:1.7;color:var(--muted)}
 </style>
 </head>
 <body>
 <main>
-<div class="muted">AMLR_25-C · 本地策略监控（不连接券商，不自动交易）</div>
-<h1>策略面板</h1>
+<header>
+  <div class="eyebrow">AMLR_25-C</div>
+  <h1>策略面板</h1>
+  <div class="sub">本地策略监控 · 不连接券商 · 不自动交易</div>
+</header>
 <div id="storageWarn"></div>
 
-<section class="card" id="cardSignal">
-  <div class="muted">当前策略判断</div>
+<section class="card hero" id="cardSignal">
+  <div class="eyebrow">当前策略判断</div>
   <div id="signal" class="sig">加载中…</div>
-  <div id="reason" class="muted"></div>
-  <div id="exec" class="muted"></div>
+  <div id="reason" class="reason"></div>
+  <div id="exec" class="exec"></div>
   <div id="warnings"></div>
   <div id="altSignal"></div>
-  <p id="updateTime" class="muted"></p>
-  <button class="primary" id="btnRefresh">重新更新数据</button>
-  <button id="btnInstall" hidden>安装到桌面</button>
+  <div class="meta">
+    <button class="primary" id="btnRefresh">重新更新数据</button>
+    <button id="btnInstall" hidden>安装到桌面</button>
+    <p id="updateTime" class="muted"></p>
+  </div>
 </section>
 
 <section class="card">
-  <h2>QQQ 行情</h2>
+  <div class="card-head"><h2>QQQ 行情</h2><span class="tag">信号的价格依据</span></div>
   <div class="grid">
     <div class="metric">最新收盘价<b id="price">—</b></div>
     <div class="metric">行情日期<b id="priceDate">—</b></div>
@@ -71,40 +139,63 @@ details summary{cursor:pointer;color:#9fb0c5;font-size:13px;margin:6px 0}
 </section>
 
 <section class="card">
-  <h2>BIAS 乖离率（日线 · 双向辅助指标）</h2>
-  <div class="grid" style="grid-template-columns:repeat(3,1fr)">
-    <div class="metric">BIAS30（30交易日）<b id="bias30">—</b><span id="bias30Zone" class="muted"></span></div>
-    <div class="metric">BIAS60（60交易日）<b id="bias60">—</b><span id="bias60Zone" class="muted"></span></div>
-    <div class="metric">BIAS126（半年·126交易日）<b id="bias126">—</b><span id="bias126Zone" class="muted"></span></div>
+  <div class="card-head"><h2>QQQ K线</h2><span class="tag">指标条件标记</span></div>
+  <div class="chart-tools">
+    <button class="small" id="btnRange126">近6个月</button>
+    <button class="small primary" id="btnRange252">近1年</button>
+    <button class="small" id="btnRange756">近3年</button>
+  </div>
+  <div class="chart-wrap"><canvas id="klineCanvas" height="300"></canvas></div>
+  <div id="klineTip"></div>
+  <p id="klineNote" class="muted"></p>
+  <div class="legend">
+    <div><span style="color:#7c3aed;font-weight:700">▲</span> <b>动态BIAS进攻</b>：DT20≤-5且Vpct&gt;33 首次满足，历史60日胜率71.6%/期望+4.43%（155样本）</div>
+    <div><span style="color:#2563eb;font-weight:700">●</span> <b>BIAS60进攻区</b>：BIAS60≤-10% 首次满足，历史TQQQ未来60日上涨概率73.9%（23事件）</div>
+    <div><span style="color:#dc2626;font-weight:700">▼</span> <b>BIAS60下跌风险区</b>：BIAS60≥+15% 首次满足，历史QQQ未来252日下跌概率80.0%（22事件）</div>
+    <div><span style="color:#059669;font-weight:700">■</span> <b>原策略入场条件</b>：63日收益率≤5% 首次满足</div>
+    <div><span style="color:#d97706;font-weight:700">■</span> <b>原策略退出条件</b>：126日收益率≥25% 首次满足</div>
+  </div>
+  <h3>当前区间最近标记</h3>
+  <div id="klineMarkers" class="list"></div>
+  <p class="note">标记为条件<b>连续成立区间的首日</b>（独立事件口径），同一条件持续成立不会每天重复打点。标记只把辅助指标与原策略条件的成立日画在K线上，<b>不改变信号与交易规则</b>；历史胜率不保证未来。<b>标记不用保存</b>：每次打开都由历史行情重新计算生成，只要历史数据拉取成功（或有缓存行情），过去所有标记自动重现；离线时用缓存数据绘制并标注数据日期，信号仍按过期规则拒绝。</p>
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>BIAS 乖离率</h2><span class="tag">日线 · 双向辅助指标</span></div>
+  <div class="grid grid3">
+    <div class="metric">BIAS30 · 30交易日<b id="bias30">—</b><span id="bias30Zone" class="zone"></span></div>
+    <div class="metric">BIAS60 · 60交易日<b id="bias60">—</b><span id="bias60Zone" class="zone"></span></div>
+    <div class="metric">BIAS126 · 半年<b id="bias126">—</b><span id="bias126Zone" class="zone"></span></div>
   </div>
   <div id="biasHint"></div>
   <div id="biasZones" class="list"></div>
-  <h3 style="margin:14px 0 8px">年线偏离风险（股市本身偏离）</h3>
-  <div class="grid" style="grid-template-columns:repeat(3,1fr)">
-    <div class="metric">BIAS1年（252日）<b id="biasY1">—</b></div>
-    <div class="metric">BIAS5年（1260日）<b id="biasY5">—</b></div>
-    <div class="metric">BIAS10年（2520日）<b id="biasY10">—</b></div>
+  <h3>年线偏离风险（股市本身偏离）</h3>
+  <div class="grid grid3">
+    <div class="metric">BIAS1年 · 252日<b id="biasY1">—</b></div>
+    <div class="metric">BIAS5年 · 1260日<b id="biasY5">—</b></div>
+    <div class="metric">BIAS10年 · 2520日<b id="biasY10">—</b></div>
   </div>
   <div id="biasYearline"></div>
-  <p class="muted">BIAS =（收盘价 − N日均线）/ N日均线，用 QQQ 复权收盘序列计算。双向分层来自 2026-12-28 日线 BIAS 双向统计（QQQ 1999至今/TQQQ 2010后，独立事件口径）：负偏离深时 TQQQ 未来60日上涨概率抬升（如 BIAS60≤-10% 上涨概率73.9%），正偏离极端时 QQQ 下跌概率抬升（如 BIAS60≥+15% 未来252日下跌概率80.0%、BIAS126≥+25% 为85.7%但仅7事件）；正偏离中段多为动量延续，不看跌。年线等级来自年线 BIAS 研究：5年线&gt;60%持续约1年后熊市风险明显增加。历史概率不保证未来，极端阈值样本少。<b>仅作辅助提示，不构成信号，不改变策略规则、不作入场过滤</b>。数据不足、过期或未通过校验时显示不可用，年线序列不足对应天数时明确标注，不用短序列冒充。</p>
+  <p class="note">BIAS =（收盘价 − N日均线）/ N日均线，用 QQQ 复权收盘序列计算。双向分层来自 2026-12-28 日线 BIAS 双向统计（QQQ 1999至今/TQQQ 2010后，独立事件口径）：负偏离深时 TQQQ 未来60日上涨概率抬升（如 BIAS60≤-10% 上涨概率73.9%），正偏离极端时 QQQ 下跌概率抬升（如 BIAS60≥+15% 未来252日下跌概率80.0%、BIAS126≥+25% 为85.7%但仅7事件）；正偏离中段多为动量延续，不看跌。年线等级来自年线 BIAS 研究：5年线&gt;60%持续约1年后熊市风险明显增加。历史概率不保证未来，极端阈值样本少。<b>仅作辅助提示，不构成信号，不改变策略规则、不作入场过滤</b>。数据不足、过期或未通过校验时显示不可用，年线序列不足对应天数时明确标注，不用短序列冒充。</p>
 </section>
 
 <section class="card">
-  <h2>动态 BIAS（时间×空间）</h2>
-  <div class="grid" style="grid-template-columns:repeat(3,1fr)">
-    <div class="metric">D20 空间偏离（对20日均线）<b id="dtD">—</b></div>
+  <div class="card-head"><h2>动态 BIAS</h2><span class="tag">时间 × 空间</span></div>
+  <div class="grid grid3">
+    <div class="metric">D20 空间偏离<b id="dtD">—</b></div>
     <div class="metric">T 连续偏离天数<b id="dtT">—</b></div>
-    <div class="metric">DT20 主指标 D×ln(1+|T|)<b id="dtDT">—</b></div>
-    <div class="metric">V20 波动率（20日收益标准差）<b id="dtV20">—</b></div>
-    <div class="metric">Vpct 波动分位（过去252日）<b id="dtVpct">—</b><span id="dtVolLabel" class="muted"></span></div>
+    <div class="metric">DT20 主指标<b id="dtDT">—</b></div>
+    <div class="metric">V20 波动率<b id="dtV20">—</b></div>
+    <div class="metric">Vpct 波动分位<b id="dtVpct">—</b><span id="dtVolLabel" class="zone"></span></div>
     <div class="metric">当前状态<b id="dtState">—</b></div>
   </div>
   <div id="dtExplain"></div>
-  <p class="muted"><b>怎么看</b>：进攻条件是 <b>DT20≤-5 且 Vpct&gt;33（不在低波动）</b>——满足时可考虑 TQQQ，历史（QQQ 1999至今，独立事件，扣往返成本0.10%）20日胜率63.5%/期望+2.17%（159样本）、60日胜率71.6%/期望+4.43%（155样本），年均约5.8次、每年都有信号；胜率指持有期收益为正的比例，期望指每笔平均收益。低波动（Vpct≤33）时负偏离做多历史胜率仅54.0%/期望-1.80%，不进攻。DT20 极端（≤-12）胜率反而下降，又深又久可能是长熊陷阱。<b>降回 QQQ 不看这个指标</b>：正偏离做空/减仓历史期望为负，减仓仍按原策略退出（126日收益率≥25%）并参考 BIAS60≥+15%/年线警戒。Vpct 是<b>动态分位</b>：看当前 V20 在过去252日里排多高（≤33低波动、33~67中波动、&gt;67高波动），阈值随过去一年市场环境自动调整，不是固定数值——市场整体变安静或变狂躁时，高低的界线会跟着移。<b>仅作辅助提示，不构成信号，不改变策略规则</b>；需要272个交易日，数据不足、过期或未通过校验时显示不可用。</p>
+  <p class="note"><b>怎么看</b>：进攻条件是 <b>DT20≤-5 且 Vpct&gt;33（不在低波动）</b>——满足时可考虑 TQQQ，历史（QQQ 1999至今，独立事件，扣往返成本0.10%）20日胜率63.5%/期望+2.17%（159样本）、60日胜率71.6%/期望+4.43%（155样本），年均约5.8次、每年都有信号；胜率指持有期收益为正的比例，期望指每笔平均收益。低波动（Vpct≤33）时负偏离做多历史胜率仅54.0%/期望-1.80%，不进攻。DT20 极端（≤-12）胜率反而下降，又深又久可能是长熊陷阱。<b>降回 QQQ 不看这个指标</b>：正偏离做空/减仓历史期望为负，减仓仍按原策略退出（126日收益率≥25%）并参考 BIAS60≥+15%/年线警戒。Vpct 是<b>动态分位</b>：看当前 V20 在过去252日里排多高（≤33低波动、33~67中波动、&gt;67高波动），阈值随过去一年市场环境自动调整，不是固定数值——市场整体变安静或变狂躁时，高低的界线会跟着移。<b>仅作辅助提示，不构成信号，不改变策略规则</b>；需要272个交易日，数据不足、过期或未通过校验时显示不可用。</p>
+  <p class="muted">口径：D20 为对20日均线的偏离，DT20 = D×ln(1+|T|)，V20 为20日收益标准差，Vpct 为过去252日滚动分位。</p>
 </section>
 
 <section class="card">
-  <h2>宏观风险</h2>
+  <div class="card-head"><h2>宏观风险</h2><span class="tag">保护候选判定</span></div>
   <div id="macroBanner"></div>
   <table id="macroTable"><tbody></tbody></table>
   <details><summary>逐指标来源与数据年龄</summary><div id="macroDetail" class="list"></div></details>
@@ -112,58 +203,64 @@ details summary{cursor:pointer;color:#9fb0c5;font-size:13px;margin:6px 0}
 </section>
 
 <section class="card">
-  <h2>仓位与宏观保护</h2>
+  <div class="card-head"><h2>仓位与宏观保护</h2><span class="tag">手动记录</span></div>
   <div class="grid">
     <div class="metric">当前记录仓位<b id="holding">—</b></div>
     <div class="metric">保护状态<b id="protection">—</b></div>
     <div class="metric">保护开始<b id="protectStart">—</b></div>
     <div class="metric">保护结束 / 剩余<b id="protectEnd">—</b></div>
   </div>
-  <p class="muted">仓位是你手动记录的实际持仓；下单后请在此更新。</p>
-  <button id="btnQQQ">记录持仓QQQ</button>
-  <button id="btnTQQQ">记录持仓TQQQ</button>
-  <button class="primary" id="btnProtect">确认启动9个月保护</button>
-  <button class="danger" id="btnCancelProtect">人工取消保护</button>
+  <p class="note">仓位是你手动记录的实际持仓；下单后请在此更新。</p>
+  <div style="margin-top:10px">
+    <button id="btnQQQ">记录持仓QQQ</button>
+    <button id="btnTQQQ">记录持仓TQQQ</button>
+    <button class="primary" id="btnProtect">确认启动9个月保护</button>
+    <button class="danger" id="btnCancelProtect">人工取消保护</button>
+  </div>
   <details><summary>保护与触发历史</summary><div id="protectHistory" class="list"></div></details>
 </section>
 
 <section class="card">
-  <h2>外部冲击事件</h2>
-  <div id="eventStatus" class="muted"></div>
-  <button class="primary" id="btnEventStart">确认事件开始</button>
-  <button id="btnEventEnd">结束事件</button>
+  <div class="card-head"><h2>外部冲击事件</h2><span class="tag">归属窗口 3 个月</span></div>
+  <div id="eventStatus" class="note" style="margin-top:0"></div>
+  <div style="margin-top:10px">
+    <button class="primary" id="btnEventStart">确认事件开始</button>
+    <button id="btnEventEnd">结束事件</button>
+  </div>
   <div id="eventHistory" class="list"></div>
 </section>
 
 <section class="card">
-  <h2>数据接口状态</h2>
-  <div id="status"></div>
+  <div class="card-head"><h2>数据接口状态</h2></div>
+  <div id="status" class="list"></div>
   <details><summary>最近请求记录</summary><div id="attempts" class="list"></div></details>
   <details><summary>自建中转代理（推荐）</summary>
-    <p class="muted">公共 CORS 代理不稳定，且大陆网络常无法直连 Yahoo/FRED。可部署 worker/proxy.js（Cloudflare Worker，仅转发白名单域名），把地址填在这里。</p>
+    <p class="note">公共 CORS 代理不稳定，且大陆网络常无法直连 Yahoo/FRED。可部署 worker/proxy.js（Cloudflare Worker，仅转发白名单域名），把地址填在这里。</p>
     <input id="workerUrl" placeholder="https://xxx.workers.dev">
     <button id="btnSaveWorker">保存代理地址</button>
   </details>
 </section>
 
 <section class="card">
-  <h2>本地备份与恢复</h2>
+  <div class="card-head"><h2>本地备份与恢复</h2></div>
   <button id="btnExport">导出备份 JSON</button>
   <button id="btnImport">导入备份 JSON</button>
   <input type="file" id="backupFile" accept=".json,application/json" hidden>
-  <p class="muted">数据只保存在本机浏览器。更换手机/浏览器、清除站点数据前请先导出。</p>
+  <p class="note">数据只保存在本机浏览器。更换手机/浏览器、清除站点数据前请先导出。</p>
 </section>
 
 <section class="card">
-  <h2>人工操作与系统日志</h2>
+  <div class="card-head"><h2>人工操作与系统日志</h2></div>
   <div id="logs" class="list"></div>
-  <p class="muted">日志仅追加，不提供删除，以保证审计完整。</p>
+  <p class="note">日志仅追加，不提供删除，以保证审计完整。</p>
 </section>
+
+<footer>所有计算与个人数据只留在本机；行情过期、缺失或校验失败时拒绝出信号。历史统计不保证未来。</footer>
 </main>
 
 <dialog id="dlg"><form method="dialog" id="dlgForm">
-  <h2 id="dlgTitle"></h2><div id="dlgBody"></div><div id="dlgMsg" class="muted" style="color:#f87171"></div>
-  <div style="margin-top:8px"><button class="primary" value="ok" id="dlgOk">确认</button><button value="cancel" formnovalidate>取消</button></div>
+  <h2 id="dlgTitle"></h2><div id="dlgBody"></div><div id="dlgMsg" class="muted" style="color:var(--bad)"></div>
+  <div style="margin-top:12px"><button class="primary" value="ok" id="dlgOk">确认</button><button value="cancel" formnovalidate>取消</button></div>
 </form></dialog>
 
 <script src="strategy.js"></script>

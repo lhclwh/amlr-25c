@@ -1,6 +1,6 @@
 /* 仅缓存本站静态文件；跨域数据请求一律不拦截、不缓存。
  * 策略：网络优先（保证更新后立即生效），离线时回退缓存。更新应用时请递增 CACHE_NAME。 */
-const CACHE_NAME = 'amlr25c-static-v9';
+const CACHE_NAME = 'amlr25c-static-v11';
 const FILES = ['./', './index.html', './app.js', './strategy.js', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {

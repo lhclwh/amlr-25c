@@ -161,14 +161,21 @@
         const adj = (((res.indicators || {}).adjclose || [])[0] || {}).adjclose;
         if (!adj) throw new Error('没有复权收盘价(adjclose)，拒绝回退到未复权收盘价');
         const off = (res.meta && res.meta.gmtoffset) || 0;
-        return res.timestamp.map((t, i) => ({ date: new Date((t + off) * 1000).toISOString().slice(0, 10), close: Number(adj[i]) }));
+        const q = (((res.indicators || {}).quote || [])[0] || {});
+        return res.timestamp.map((t, i) => {
+          const close = Number(adj[i]), rawClose = Number((q.close || [])[i]);
+          const f = rawClose > 0 && close > 0 ? close / rawClose : null; // OHLC 按复权因子同步调整，与 adjclose 同口径
+          const row = { date: new Date((t + off) * 1000).toISOString().slice(0, 10), close };
+          if (f) { row.open = Number((q.open || [])[i]) * f; row.high = Number((q.high || [])[i]) * f; row.low = Number((q.low || [])[i]) * f; }
+          return row;
+        });
       }
     },
     {
       id: 'stooq', name: 'Stooq', adj: '仅拆股复权，不含分红',
       url: 'https://stooq.com/q/d/l/?s=qqq.us&i=d',
       validate: s => s.trim().startsWith('Date,'),
-      parse: s => s.trim().split(/\r?\n/).slice(1).map(l => { const a = l.split(','); return { date: a[0], close: Number(a[4]) }; })
+      parse: s => s.trim().split(/\r?\n/).slice(1).map(l => { const a = l.split(','); return { date: a[0], open: Number(a[1]), high: Number(a[2]), low: Number(a[3]), close: Number(a[4]) }; })
     },
     {
       id: 'eastmoney', name: '东方财富（国内兜底）', adj: '前复权(fqt=1，2026-12-27实测与Yahoo adjclose一致)',
@@ -177,7 +184,7 @@
       parse: s => {
         const k = (JSON.parse(s).data || {}).klines;
         if (!Array.isArray(k) || !k.length) throw new Error('响应中没有 klines');
-        return k.map(l => { const a = l.split(','); return { date: a[0], close: Number(a[2]) }; });
+        return k.map(l => { const a = l.split(','); return { date: a[0], open: Number(a[1]), close: Number(a[2]), high: Number(a[3]), low: Number(a[4]) }; });
       }
     },
     {
@@ -350,6 +357,116 @@
     return { now, today, pv, macro, macroAgeDays, macroMeta, out };
   }
 
+
+  /* =====================================================
+   * 6.5 QQQ K线图（Canvas；红涨绿跌；标记=辅助指标条件首次满足日，仅展示不改规则）
+   * ===================================================== */
+  const MARK_STYLE = {
+    dtAttack:   { color: '#7c3aed', shape: '▲', pos: 'below', name: '动态BIAS进攻', basis: 'DT20≤-5且Vpct>33，历史60日胜率71.6%/期望+4.43%（155样本）' },
+    bias60Low:  { color: '#2563eb', shape: '●', pos: 'below', name: 'BIAS60进攻区', basis: 'BIAS60≤-10%，历史TQQQ未来60日上涨概率73.9%（23事件）' },
+    bias60High: { color: '#dc2626', shape: '▼', pos: 'above', name: 'BIAS60下跌风险区', basis: 'BIAS60≥+15%，历史QQQ未来252日下跌概率80.0%（22事件）' },
+    entry63:    { color: '#059669', shape: '■', pos: 'below', name: '原策略入场条件', basis: '63日收益率≤5%首次满足（原策略正常入场条件）' },
+    exit126:    { color: '#d97706', shape: '■', pos: 'above', name: '原策略退出条件', basis: '126日收益率≥25%首次满足（原策略退出条件）' }
+  };
+  let chartRange = 252, chartData = null, chartGeom = null;
+  function maSeries(prices, w) {
+    const out = new Array(prices.length).fill(null); let sum = 0;
+    for (let i = 0; i < prices.length; i++) { sum += prices[i].close; if (i >= w) sum -= prices[i - w].close; if (i >= w - 1) out[i] = sum / w; }
+    return out;
+  }
+  function drawChart() {
+    const cv = $('klineCanvas'); if (!cv || !chartData) return;
+    const prices = chartData.prices, markers = chartData.markers;
+    const start = Math.max(0, prices.length - chartRange);
+    const view = prices.slice(start);
+    const ma20 = maSeries(prices, 20), ma60 = maSeries(prices, 60);
+    const hasOhlc = view.some(x => Number.isFinite(x.open) && Number.isFinite(x.high) && Number.isFinite(x.low));
+    $('klineNote').textContent = (chartData.staleLabel ? chartData.staleLabel + ' ' : '') + (hasOhlc
+      ? `日K红涨绿跌，蓝线MA20、橙线MA60；OHLC与收盘同口径（${chartData.adj}）。点按K线看当日OHLC与标记。标记每次打开由历史行情重新计算，不靠本地保存，历史数据在、过去标记自动重现。`
+      : '当前数据源/缓存只有收盘价，已降级为收盘价折线（蓝线MA20、橙线MA60）；重新更新数据后可显示K线。点按看当日收盘与标记。标记每次打开由历史行情重新计算，不靠本地保存。');
+    const recent = markers.filter(m => m.index >= start).slice(-12).reverse();
+    $('klineMarkers').innerHTML = recent.length ? recent.map(m => { const st = MARK_STYLE[m.type];
+      return `<div><span style="color:${st.color};font-weight:700">${st.shape}</span> <b>${esc(m.date)}</b> ${esc(m.label)} · ${esc(m.value)}</div>`; }).join('')
+      : '<div class="muted">当前区间内无标记（条件未首次满足）。</div>';
+    if (!cv.getContext) return;
+    const W = cv.clientWidth || 640, H = 300, dpr = (window.devicePixelRatio || 1);
+    cv.width = W * dpr; cv.height = H * dpr; cv.style.height = H + 'px';
+    const ctx = cv.getContext('2d'); if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+    const padL = 6, padR = 52, padT = 14, padB = 22, plotW = W - padL - padR, plotH = H - padT - padB;
+    let lo = Infinity, hi = -Infinity;
+    view.forEach((x, j) => { const i = start + j;
+      lo = Math.min(lo, hasOhlc && Number.isFinite(x.low) ? x.low : x.close, ma20[i] || Infinity, ma60[i] || Infinity);
+      hi = Math.max(hi, hasOhlc && Number.isFinite(x.high) ? x.high : x.close, ma20[i] || -Infinity, ma60[i] || -Infinity); });
+    const padY = (hi - lo) * 0.08 || 1; lo -= padY; hi += padY;
+    const X = j => padL + (j + 0.5) * plotW / view.length;
+    const Y = v => padT + (hi - v) / (hi - lo) * plotH;
+    chartGeom = { start, view, X, plotW, padL };
+    ctx.font = '11px sans-serif';
+    for (let g = 0; g <= 4; g++) { const v = lo + (hi - lo) * g / 4, y = Y(v);
+      ctx.strokeStyle = '#eef0f3'; ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + plotW, y); ctx.stroke();
+      ctx.fillStyle = '#5c6575'; ctx.fillText(v.toFixed(0), padL + plotW + 6, y + 4); }
+    // 日期刻度
+    ctx.fillStyle = '#5c6575';
+    [0, Math.floor(view.length / 2), view.length - 1].forEach(j => { if (view[j]) ctx.fillText(view[j].date.slice(0, 7), Math.min(X(j) - 16, W - 70), H - 6); });
+    const bw = Math.max(1, Math.min(9, plotW / view.length * 0.65));
+    if (hasOhlc) {
+      view.forEach((x, j) => { if (!Number.isFinite(x.open)) return;
+        const up = x.close >= x.open, col = up ? '#d92d20' : '#079455'; // 红涨绿跌
+        ctx.strokeStyle = col; ctx.fillStyle = col;
+        ctx.beginPath(); ctx.moveTo(X(j), Y(x.high)); ctx.lineTo(X(j), Y(x.low)); ctx.stroke();
+        const y1 = Y(Math.max(x.open, x.close)), y2 = Y(Math.min(x.open, x.close));
+        ctx.fillRect(X(j) - bw / 2, y1, bw, Math.max(1, y2 - y1)); });
+    } else {
+      ctx.strokeStyle = '#161a22'; ctx.lineWidth = 1.6; ctx.beginPath();
+      view.forEach((x, j) => j ? ctx.lineTo(X(j), Y(x.close)) : ctx.moveTo(X(j), Y(x.close))); ctx.stroke(); ctx.lineWidth = 1;
+    }
+    const drawMa = (arr, col) => { ctx.strokeStyle = col; ctx.lineWidth = 1.2; ctx.beginPath(); let started = false;
+      view.forEach((x, j) => { const v = arr[start + j]; if (v == null) return;
+        started ? ctx.lineTo(X(j), Y(v)) : ctx.moveTo(X(j), Y(v)); started = true; }); ctx.stroke(); ctx.lineWidth = 1; };
+    drawMa(ma20, '#2563eb'); drawMa(ma60, '#d97706');
+    // 标记：同日多标记纵向错开
+    const byIndex = {};
+    markers.filter(m => m.index >= start).forEach(m => { (byIndex[m.index] = byIndex[m.index] || []).push(m); });
+    Object.entries(byIndex).forEach(([idx, ms]) => { const i = Number(idx), j = i - start, x = prices[i];
+      let aboveN = 0, belowN = 0;
+      ms.forEach(m => { const st = MARK_STYLE[m.type]; if (!st) return;
+        const base = st.pos === 'above' ? Y(Number.isFinite(x.high) ? x.high : x.close) - 8 - aboveN++ * 13
+                                       : Y(Number.isFinite(x.low) ? x.low : x.close) + 14 + belowN++ * 13;
+        ctx.fillStyle = st.color; ctx.font = 'bold 11px sans-serif'; ctx.textAlign = 'center';
+        ctx.fillText(st.shape, X(j), Math.max(11, Math.min(H - 24, base))); ctx.textAlign = 'left'; }); });
+  }
+  function renderChart(prices) {
+    if (!prices) { chartData = null;
+      const cv = $('klineCanvas'); if (cv && cv.getContext) { const ctx = cv.getContext('2d'); if (ctx) ctx.clearRect(0, 0, cv.width, cv.height); }
+      $('klineNote').textContent = 'K线不可用：行情数据不足、过期或未通过校验，不使用旧数据绘制。';
+      $('klineMarkers').innerHTML = ''; $('klineTip').textContent = ''; return; }
+    chartData = { prices, markers: A.chartMarkers(prices), adj: priceCache ? priceCache.adj : '', staleLabel: renderChart.staleLabel || '' };
+    drawChart();
+  }
+  function initChart() {
+    [[126, 'btnRange126'], [252, 'btnRange252'], [756, 'btnRange756']].forEach(([n, id]) => {
+      const b = $(id); if (b && b.addEventListener) b.addEventListener('click', () => { chartRange = n;
+        [126, 252, 756].forEach(k => { const x = $('btnRange' + k); if (x) x.className = k === n ? 'small primary' : 'small'; });
+        drawChart(); });
+    });
+    const cv = $('klineCanvas');
+    if (cv && cv.addEventListener) {
+      const pick = ev => { if (!chartGeom || !chartData) return;
+        const rect = cv.getBoundingClientRect ? cv.getBoundingClientRect() : { left: 0 };
+        const px = (ev.touches && ev.touches[0] ? ev.touches[0].clientX : ev.clientX) - rect.left;
+        const j = Math.max(0, Math.min(chartGeom.view.length - 1, Math.floor((px - chartGeom.padL) / chartGeom.plotW * chartGeom.view.length)));
+        const i = chartGeom.start + j, x = chartData.prices[i];
+        const ms = chartData.markers.filter(m => m.index === i);
+        $('klineTip').innerHTML = `<b>${esc(x.date)}</b> ` + (Number.isFinite(x.open)
+          ? `开 ${f2(x.open)} 高 ${f2(x.high)} 低 ${f2(x.low)} 收 ${f2(x.close)}` : `收 ${f2(x.close)}`) +
+          (ms.length ? ' · ' + ms.map(m => `<span style="color:${MARK_STYLE[m.type].color};font-weight:700">${MARK_STYLE[m.type].shape}</span> ${esc(m.label)}（${esc(m.value)}）`).join('；') : '');
+      };
+      cv.addEventListener('click', pick); cv.addEventListener('touchstart', pick, { passive: true });
+    }
+    if (window.addEventListener) window.addEventListener('resize', () => drawChart());
+  }
+
   /* =====================================================
    * 6. 渲染
    * ===================================================== */
@@ -387,6 +504,12 @@
     if (priceCache && (priceCache.id === 'stooq' || priceCache.id === 'sina')) pw.push('<div class="banner warn">当前为不含分红的价格口径，与复权口径数据源的收益率会有细微差异（2026-12-27 实测：63日相差约0.16个百分点）。</div>');
     if (priceCache && priceCache.id === 'eastmoney') pw.push('<div class="banner info">东方财富前复权已于 2026-12-27 与 Yahoo adjclose 核对一致；仍建议偶尔对照券商核对。</div>');
     $('priceWarn').innerHTML = pw.join('');
+    if (c.pv && c.pv.ok) { renderChart.staleLabel = ''; renderChart(c.pv.prices); }
+    else if (priceCache && Array.isArray(priceCache.prices) && priceCache.prices.length) {
+      // 离线/缓存：用缓存历史行情重算标记并标注数据日期；信号仍按过期规则拒绝，不受影响
+      renderChart.staleLabel = `缓存行情（数据至 ${priceCache.prices[priceCache.prices.length - 1].date}，离线或未通过最新校验，仅看历史K线与标记，不出信号）。`;
+      renderChart(priceCache.prices.slice().sort((a, b) => a.date < b.date ? -1 : 1));
+    } else renderChart(null);
 
     // --- BIAS 乖离率（日线辅助指标；仅行情通过校验时计算，过期/校验失败显示不可用，不用旧数据冒充）
     if (c.pv && c.pv.ok) {
@@ -739,6 +862,7 @@
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
       navigator.serviceWorker.register('./sw.js').catch(e => console.error('SW 注册失败', e));
     }
+    initChart();
     render();
     refresh(false);
     document.addEventListener('visibilitychange', () => { if (!document.hidden && (core.success.price !== localDate() || core.success.macro !== localDate())) refresh(false); });
