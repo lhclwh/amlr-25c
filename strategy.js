@@ -238,6 +238,74 @@
       need: { y1: 252, y5: 1260, y10: 2520 } };
   }
 
+  /* ---------- 动态 BIAS（时间×空间 + 波动率环境，2026-12-31 研究；仅提示，不参与信号） ----------
+   * 空间 D20=(P/MA20-1)*100（百分点）；时间 T=连续同号偏离天数（换号重置为±1，D=0 时 T 归零）；
+   * 主指标 DT20=D20*ln(1+|T|)。波动率 V20=最近20日日收益样本标准差（%，与研究 pandas rolling.std 一致）；
+   * Vpct=V20 在含当日共252个 V20 值中的滚动平均秩分位（只用当日及之前数据，无未来函数），
+   * 是随过去一年市场环境自适应的动态分位，不是固定数值阈值。低/中/高按 Vpct≤33.3 / ≤66.7 / >66.7 划分。
+   * 进攻条件 DT20≤-5 且 Vpct>33.3（剔除低波动）：历史20日胜率63.5%/期望+2.17%（159样本）、
+   * 60日胜率71.6%/期望+4.43%（155样本），年均5.8次、零信号年0。低波动负偏离做多差（54.0%/-1.80%，50样本）。
+   * 正偏离做空/减仓无效，减仓仍看原策略退出（126日≥25%）与 BIAS60≥+15%/年线警戒。
+   * 需要 252+20=272 个交易日，不足时明确不可用，不用短窗口冒充。 */
+  const DT_NEED = 272;
+  function biasDT(prices) {
+    const bars = Array.isArray(prices) ? prices.length : 0;
+    if (!Array.isArray(prices) || bars < DT_NEED) return { available: false, bars, need: DT_NEED };
+    const closes = prices.map(p => p && p.close);
+    if (closes.some(c => !Number.isFinite(c) || c <= 0)) return { available: false, bars, need: DT_NEED };
+    // D20 与 T：从第一个可算 MA20 的日子起逐日递推
+    let runSum = 0, t = 0, d = null, ma20 = null;
+    for (let i = 0; i < bars; i++) {
+      runSum += closes[i];
+      if (i >= 20) runSum -= closes[i - 20];
+      if (i < 19) continue;
+      ma20 = runSum / 20;
+      d = (closes[i] / ma20 - 1) * 100;
+      if (d === 0) t = 0;
+      else if (d > 0) t = t > 0 ? t + 1 : 1;
+      else t = t < 0 ? t - 1 : -1;
+    }
+    const dt = d * Math.log1p(Math.abs(t));
+    // V20 序列（最近252个）与 Vpct 平均秩分位
+    const rets = [];
+    for (let i = 1; i < bars; i++) rets.push(closes[i] / closes[i - 1] - 1);
+    const v20At = end => { // end 为 rets 下标，取含 end 共20个日收益的样本标准差（%）
+      let m = 0; for (let i = end - 19; i <= end; i++) m += rets[i]; m /= 20;
+      let s = 0; for (let i = end - 19; i <= end; i++) s += (rets[i] - m) * (rets[i] - m);
+      return Math.sqrt(s / 19) * 100;
+    };
+    const lastRet = rets.length - 1;
+    const v20 = v20At(lastRet);
+    let less = 0, equal = 0;
+    for (let k = 0; k < 252; k++) {
+      const v = v20At(lastRet - k);
+      if (v < v20) less++; else if (v === v20) equal++;
+    }
+    const vpct = (less + (equal + 1) / 2) / 252 * 100;
+    const volZone = vpct <= 33.3 ? 'low' : vpct <= 66.7 ? 'mid' : 'high';
+    const volLabel = volZone === 'low' ? '低波动' : volZone === 'mid' ? '中波动' : '高波动';
+    let state, label, text;
+    if (dt <= -5 && vpct > 33.3) {
+      state = 'attack'; label = '进攻条件满足';
+      text = 'DT20≤-5 且不在低波动环境：历史20日胜率63.5%/期望+2.17%（159样本）、60日胜率71.6%/期望+4.43%（155样本），年均约5.8次。可考虑 TQQQ 进攻（辅助提示，不改原策略信号）' +
+        (dt <= -12 ? '。注意 DT20 已极端（≤-12），历史胜率反而降至52.6%/期望+0.27%，偏离又深又久可能是长熊陷阱，须结合宏观保护判断' : '');
+    } else if (dt <= -5) {
+      state = 'lowvol'; label = '负偏离达标但低波动';
+      text = 'DT20≤-5 但处低波动环境（Vpct≤33）：低波动下负偏离做多历史胜率仅54.0%/期望-1.80%（50样本），明显降低，进攻条件不成立，等波动环境脱离低位再看';
+    } else if (dt <= -3) {
+      state = 'near'; label = '接近进攻条件';
+      text = `DT20 已到 ${dt.toFixed(1)}，接近 -5 进攻线${vpct <= 33.3 ? '，但当前低波动环境即使达标历史胜率也明显降低' : '，且不在低波动环境'}；到 DT20≤-5 且 Vpct>33 时历史20日胜率63.5%/60日71.6%`;
+    } else if (d > 0) {
+      state = 'positive'; label = '正偏离，不减仓';
+      text = '价格在20日均线上方：正偏离做空/减仓历史期望为负，不构成减仓信号；降回 QQQ 仍看原策略退出（126日收益率≥25%）与 BIAS60≥+15%/年线警戒提示';
+    } else {
+      state = 'none'; label = '进攻条件不满足';
+      text = 'DT20 未到 -5 进攻线（负偏离不够深或持续不够久），维持原策略判断；进攻条件为 DT20≤-5 且 Vpct>33（历史20日胜率63.5%/60日71.6%）';
+    }
+    return { available: true, bars, need: DT_NEED, date: prices[bars - 1].date, close: closes[bars - 1],
+      ma20, d, t, dt, v20, vpct, volZone, volLabel, state, label, text };
+  }
+
   /* ---------- 外部数据解析（纯函数；口径见 docs/接口测试报告.md 2026-12-27 实测） ---------- */
   const parsers = {
     // FRED / ALFRED CSV：表头 observation_date,<ID> 或 <ID>_YYYYMMDD（vintage）
@@ -523,7 +591,7 @@
   return {
     RULES, le, ge, isDate, addDays, addMonths, daysBetween, isWeekday, nextWeekday, prevWeekday, weekdaysBetween,
     US_HOLIDAYS, US_EARLY_CLOSES, isHoliday, isTradingDay, nextTradingDay, prevTradingDay, tradingDaysBetween, parsers,
-    etClock, expectedSession, dropIncompleteBar, validatePrices, returns, bias, biasAll, biasHint, biasZone, biasYearline, calcMacro, lastAtOrBefore,
+    etClock, expectedSession, dropIncompleteBar, validatePrices, returns, bias, biasAll, biasHint, biasZone, biasYearline, biasDT, calcMacro, lastAtOrBefore,
     activeProtection, startProtection, cancelProtection,
     activeEvent, eventWindowEnd, attributionFor, startEvent, endEvent, editEvent,
     baseSignal, evaluate

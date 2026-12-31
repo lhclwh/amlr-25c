@@ -413,12 +413,33 @@
       $('biasYearline').innerHTML = `<div class="${ycls}">年线偏离等级：<b>${esc(yl.label)}</b>` +
         (yl.run5gt60 != null && yl.run5gt60 > 0 ? `；BIAS5年已连续高于60% 约 ${yl.run5gt60.toFixed(2)} 年（历史持续约1年后熊市风险明显增加）` : '') +
         `。分层：正常 5年&lt;50%且10年&lt;100% / 偏热 5年50~60%或10年100~130% / 警戒 5年&gt;60%持续&gt;0.5年或10年&gt;130% / 泡沫警戒 5年&gt;75%或10年&gt;150%或5年&gt;60%持续&gt;1年。仅提示，小样本参考。</div>`;
+      // --- 动态 BIAS（DT20 + 波动率环境；仅提示，不参与信号）
+      const dt = A.biasDT(c.pv.prices);
+      if (dt.available) {
+        const sgn = x => (x > 0 ? '+' : '') + x.toFixed(2);
+        $('dtD').textContent = sgn(dt.d) + '%';
+        $('dtT').textContent = dt.t === 0 ? '0 天（在均线上）' : `${dt.t > 0 ? '+' : ''}${dt.t} 天（${dt.t > 0 ? '均线上方' : '均线下方'}）`;
+        $('dtDT').textContent = sgn(dt.dt);
+        $('dtV20').textContent = dt.v20.toFixed(2) + '%';
+        $('dtVpct').textContent = dt.vpct.toFixed(1);
+        $('dtVolLabel').textContent = dt.volLabel + '（动态分位）';
+        $('dtState').textContent = dt.label;
+        const dcls = dt.state === 'attack' ? 'banner info' : dt.state === 'lowvol' || dt.state === 'near' ? 'banner warn' : 'banner info';
+        $('dtExplain').innerHTML = `<div class="${dcls}"><b>${esc(dt.label)}</b>：${esc(dt.text)}。当前 V20=${dt.v20.toFixed(2)}%，在过去252日中排 ${dt.vpct.toFixed(1)} 分位（${esc(dt.volLabel)}）；分位是动态阈值，随过去一年市场环境自动调整，不是固定数值。</div>`;
+      } else {
+        ['dtD', 'dtT', 'dtDT', 'dtV20', 'dtVpct', 'dtState'].forEach(k => $(k).textContent = '不可用');
+        $('dtVolLabel').textContent = '不可用';
+        $('dtExplain').innerHTML = `<div class="banner bad">动态 BIAS 不可用：需要 ${dt.need} 个交易日（252日波动分位+20日），当前仅 ${dt.bars} 日，不用短窗口冒充。</div>`;
+      }
     } else {
       ['bias30', 'bias60', 'bias126', 'biasY1', 'biasY5', 'biasY10'].forEach(k => $(k).textContent = '不可用');
       ['bias30Zone', 'bias60Zone', 'bias126Zone'].forEach(k => $(k).textContent = '不可用');
       $('biasHint').innerHTML = '<div class="banner bad">BIAS 不可用：行情数据不足、过期或未通过校验，不使用旧数据计算。</div>';
       $('biasZones').innerHTML = '';
       $('biasYearline').innerHTML = '<div class="banner bad">年线偏离不可用：行情数据不足、过期或未通过校验。</div>';
+      ['dtD', 'dtT', 'dtDT', 'dtV20', 'dtVpct', 'dtState'].forEach(k => $(k).textContent = '不可用');
+      $('dtVolLabel').textContent = '不可用';
+      $('dtExplain').innerHTML = '<div class="banner bad">动态 BIAS 不可用：行情数据不足、过期或未通过校验，不使用旧数据计算。</div>';
     }
 
     // --- 宏观

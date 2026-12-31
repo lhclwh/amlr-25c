@@ -90,6 +90,20 @@ details summary{cursor:pointer;color:#9fb0c5;font-size:13px;margin:6px 0}
 </section>
 
 <section class="card">
+  <h2>动态 BIAS（时间×空间）</h2>
+  <div class="grid" style="grid-template-columns:repeat(3,1fr)">
+    <div class="metric">D20 空间偏离（对20日均线）<b id="dtD">—</b></div>
+    <div class="metric">T 连续偏离天数<b id="dtT">—</b></div>
+    <div class="metric">DT20 主指标 D×ln(1+|T|)<b id="dtDT">—</b></div>
+    <div class="metric">V20 波动率（20日收益标准差）<b id="dtV20">—</b></div>
+    <div class="metric">Vpct 波动分位（过去252日）<b id="dtVpct">—</b><span id="dtVolLabel" class="muted"></span></div>
+    <div class="metric">当前状态<b id="dtState">—</b></div>
+  </div>
+  <div id="dtExplain"></div>
+  <p class="muted"><b>怎么看</b>：进攻条件是 <b>DT20≤-5 且 Vpct&gt;33（不在低波动）</b>——满足时可考虑 TQQQ，历史（QQQ 1999至今，独立事件，扣往返成本0.10%）20日胜率63.5%/期望+2.17%（159样本）、60日胜率71.6%/期望+4.43%（155样本），年均约5.8次、每年都有信号；胜率指持有期收益为正的比例，期望指每笔平均收益。低波动（Vpct≤33）时负偏离做多历史胜率仅54.0%/期望-1.80%，不进攻。DT20 极端（≤-12）胜率反而下降，又深又久可能是长熊陷阱。<b>降回 QQQ 不看这个指标</b>：正偏离做空/减仓历史期望为负，减仓仍按原策略退出（126日收益率≥25%）并参考 BIAS60≥+15%/年线警戒。Vpct 是<b>动态分位</b>：看当前 V20 在过去252日里排多高（≤33低波动、33~67中波动、&gt;67高波动），阈值随过去一年市场环境自动调整，不是固定数值——市场整体变安静或变狂躁时，高低的界线会跟着移。<b>仅作辅助提示，不构成信号，不改变策略规则</b>；需要272个交易日，数据不足、过期或未通过校验时显示不可用。</p>
+</section>
+
+<section class="card">
   <h2>宏观风险</h2>
   <div id="macroBanner"></div>
   <table id="macroTable"><tbody></tbody></table>
